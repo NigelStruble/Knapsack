@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- **The open bags and bank follow every change again.** Since Forever's patch of November 20 the game can leave out the realm's name. Knapsack then could not tell which character you were playing, so it saved nothing and the open windows stopped changing: a sold item stayed, and gear you put on kept its old icon. Now your character keeps its own record without the realm, even when another of your characters has the same name on another realm.
+- **The tooltip of Keep items in place while a window is open** now says where an item that comes in goes: into an empty slot in its own category, else into Just added.
+
 ## 1.1.0
 
 - **Sort by price.** **Sort items in a category by** can now sort by what each whole stack is worth, most or least valuable first. **Price to sort by** picks the vendor price, or the auction price from Auctionator or TradeSkillMaster; an item they have no price for uses its vendor price, and its tooltip says so. As in Junk, each item shows its price and each category title its total. **Show the price on each item** turns off the prices on the items, and the totals stay. BoE and BoU marks move to the top corner to make room, and a thousand gold or more shows as 1.5k.
@@ -13,7 +18,6 @@
   - **The free space** no longer disappears when the bags are full: it shows 0, so opening a clam to free a slot just turns it into 1.
   - **The window grows downward** while it stays open. It used to grow upward from its bottom-right corner, which moved every icon whenever a row was added. Near the bottom of the screen it scrolls instead, and closing it puts it back where you left it.
   - **Categories keep their width**, so a title whose count or total changes no longer slides the categories beside it, and Just added starts a row of its own.
-- **The open bags and bank follow every change again.** Since Forever's patch of November 20 the game can leave out the realm's name. Knapsack then could not tell which character you were playing, so it saved nothing and the open windows stopped changing: a sold item stayed, and gear you put on kept its old icon. Now your character keeps its own record without the realm, even when another of your characters has the same name on another realm.
 
 ## 1.0.1
 
