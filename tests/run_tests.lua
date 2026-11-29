@@ -409,6 +409,11 @@ test("category title menu", function()
 	menu:Find("Move up").callback()
 	Mock.Advance(client.state, 0.2)
 	equal(Titles(bags), "Equipment, Consumables, Trade Goods, Quest Items, Ammo, Junk, Miscellaneous, Free", "moved up")
+	-- Its settings open on that category: an item dropped in its box goes in it.
+	menu:Find("Category settings...").callback()
+	client.state.cursor = 6948
+	Mock.CallScript(client.env.KnapsackOptionsFrame.pages[2].items.add, "OnReceiveDrag")
+	equal(client.ns.Categories.Assigned(6948), "junk", "the settings show Junk")
 	NoErrors(client)
 end)
 
@@ -437,6 +442,128 @@ test("every live item has Blizzard's button for its bag slot", function()
 	Mock.Click(ns.Tiles.Secure.Attached(tile), "RightButton")
 	local used = state.used[1]
 	check(used and used.bag == 0 and used.slot == 1, "clicking runs Blizzard's code for that slot")
+	NoErrors(client)
+end)
+
+-- In-game report (2026-11-28): selling items one after another at a vendor,
+-- or moving them to and from the bank, a click within a second or so of the
+-- last one did nothing. Each change in the bags draws the window again, a few
+-- times in that second, and every redraw hid Blizzard's buttons over the
+-- items and showed them again, which loses a click under way.
+test("a click under way survives the bags being drawn again", function()
+	local client = Start()
+	local state, ns = client.state, client.ns
+	local bags = OpenBags(client)
+	local button = ns.Tiles.Secure.Attached(TileFor(bags, 858)) -- the potions
+	Mock.Press(state, button, "RightButton")
+	-- The claws, sold the moment before, leave the bags.
+	state.containers[0].items[4] = nil
+	Mock.Fire(state, "BAG_UPDATE", 0)
+	Mock.Fire(state, "BAG_UPDATE_DELAYED")
+	Mock.Advance(state, 0.5)
+	Mock.Release(state)
+	local used = state.used[#state.used]
+	check(used and used.bag == 0 and used.slot == 3, "the potions are clicked")
+	check(ns.Tiles.Secure.Attached(TileFor(bags, 858)) == button, "under the same button")
+	NoErrors(client)
+end)
+
+test("drawn again, every tile has its own button and no other", function()
+	local client = Start(function(_, state)
+		state.saved = Other({})
+	end)
+	local state, ns = client.state, client.ns
+	local bags = OpenBags(client)
+	local function CheckButtons(when)
+		local attached = 0
+		for _, tile in ipairs(bags.tiles) do
+			local button = ns.Tiles.Secure.Attached(tile)
+			local where = tile.record or tile.free
+			if button then
+				attached = attached + 1
+				check(where, "no button over a gap: " .. when)
+				if where then
+					equal(button:GetParent():GetID() .. "/" .. button:GetID(), where.bag .. "/" .. where.slot, "the slot of what the tile shows: " .. when)
+				end
+			end
+		end
+		local shown = 0
+		for bag = 0, 4 do
+			for slot = 1, 36 do
+				local button = ns.Tiles.Secure.Get(bag, slot)
+				if button and button:IsShown() then
+					shown = shown + 1
+				end
+			end
+		end
+		equal(shown, attached, "no button left over a tile it no longer belongs to: " .. when)
+	end
+	-- The bread eaten: its place is a gap.
+	state.containers[1].items[1] = nil
+	Mock.Fire(state, "BAG_UPDATE", 1)
+	Mock.Fire(state, "BAG_UPDATE_DELAYED")
+	Mock.Advance(state, 0.5)
+	CheckButtons("a gap")
+	-- Sorted another way: every tile shows another item.
+	ns.DB.Set("sortMode", "name")
+	ns.Send("settings")
+	Mock.Advance(state, 0.2)
+	CheckButtons("sorted by name")
+	-- Another character's bags: fewer tiles, none with a button.
+	bags:SetOwner("Aria-Doomhowl")
+	Mock.Advance(state, 0.2)
+	CheckButtons("another character's bags")
+	NoErrors(client)
+end)
+
+test("in combat, a tile whose slot has no button yet keeps no other", function()
+	local client = Start()
+	local state, ns = client.state, client.ns
+	local bags = OpenBags(client)
+	local tile = TileFor(bags, 6948)
+	local button = ns.Tiles.Secure.Attached(tile)
+	check(button, "the Hearthstone's button")
+	state.combat = true
+	ns.Tiles.Secure.Attach(tile, 3, 1) -- a slot of a bag never seen, so no button
+	equal(ns.Tiles.Secure.Attached(tile), nil, "no button over the tile")
+	check(not button:IsShown(), "the Hearthstone's is put away")
+	check(tile:IsMouseEnabled(), "the tile shows the tooltip itself")
+	NoErrors(client)
+end)
+
+test("a tooltip over a tile follows what the tile shows when it is drawn again", function()
+	local client = Start(function(_, state)
+		state.saved = Other({})
+	end)
+	local state, ns, env = client.state, client.ns, client.env
+	local bags = OpenBags(client)
+	-- The free space: its count goes up as an item leaves.
+	local free
+	for _, tile in ipairs(bags.tiles) do
+		if tile.free and tile.free.family == 0 then
+			free = tile
+		end
+	end
+	Mock.Enter(state, ns.Tiles.Secure.Attached(free))
+	check(Plain(env.GameTooltip:Text()):find("22 free slots", 1, true), "22 free")
+	state.containers[0].items[4] = nil
+	Mock.Fire(state, "BAG_UPDATE", 0)
+	Mock.Fire(state, "BAG_UPDATE_DELAYED")
+	Mock.Advance(state, 0.5)
+	check(Plain(env.GameTooltip:Text()):find("23 free slots", 1, true), "23 free: " .. Plain(env.GameTooltip:Text()))
+	-- Another character's bags: the first tile shows another item once her
+	-- cloth is gone.
+	bags:SetOwner("Aria-Doomhowl")
+	Mock.Advance(state, 0.2)
+	local first = bags.tiles[1]
+	equal(first.record.itemID, 2589, "her cloth first")
+	Mock.Enter(state, first)
+	equal(env.GameTooltip.item, 2589, "its tooltip")
+	env.KnapsackDB.characters["Aria-Doomhowl"].bags[0].items[1] = nil
+	ns.Send("bags", "Aria-Doomhowl")
+	Mock.Advance(state, 0.2)
+	equal(first.record and first.record.itemID, 5635, "the claw there now")
+	equal(env.GameTooltip.item, 5635, "and in the tooltip")
 	NoErrors(client)
 end)
 
@@ -871,6 +998,74 @@ test("the options window works", function()
 	ns.Options.Toggle()
 	check(not frame:IsShown(), "toggles closed")
 	check(ns.Categories.Custom(key).class == 7, "rules kept")
+	NoErrors(client)
+end)
+
+-- User request (2026-11-27): a new category without rules is not in the bags
+-- until something is in it, so it had no title to drop an item on.
+test("items go into a category from the options window", function()
+	local client = Start()
+	local state, ns = client.state, client.ns
+	local Categories = ns.Categories
+	local bags = OpenBags(client)
+	local key = Categories.AddCustom("Keepers", {})
+	Mock.Advance(state, 0.2)
+	check(not Section(bags, key), "a new category without rules is not in the bags")
+
+	ns.Options.Open("categories", key)
+	local page = client.env.KnapsackOptionsFrame.pages[2]
+	local items = page.items
+	local function Shown()
+		local ids = {}
+		for _, button in ipairs(items.buttons) do
+			if button:IsShown() then
+				ids[#ids + 1] = button.itemID
+			end
+		end
+		return table.concat(ids, ", ")
+	end
+	equal(Shown(), "", "nothing in it yet")
+	check(items.add:IsShown(), "a slot to drop items on")
+
+	state.cursor = 6948 -- the Hearthstone, picked up from the bags
+	Mock.CallScript(items.add, "OnReceiveDrag")
+	equal(state.cursor, nil, "it goes back where it was")
+	equal(Categories.Assigned(6948), key, "and into the category")
+	equal(Shown(), "6948", "shown in the box")
+	Mock.Advance(state, 0.2)
+	equal(Names(Section(bags, key).records), "Hearthstone", "the category is in the bags now")
+
+	-- Picked up and clicked on the slot, or dropped anywhere in the box; the
+	-- box lists them by name.
+	state.cursor = 858
+	Mock.Click(items.add)
+	state.cursor = 4540
+	Mock.CallScript(items, "OnReceiveDrag")
+	equal(Shown(), "6948, 858, 4540", "Hearthstone, Lesser Healing Potion, Tough Hunk of Bread")
+	Mock.Click(items.add)
+	equal(Shown(), "6948, 858, 4540", "a click with nothing held adds nothing")
+	-- On an item already there, from its own tooltip's hint: right-click.
+	Mock.Enter(state, items.buttons[2])
+	check(Plain(client.env.GameTooltip:Text()):find("Right-click to take it out", 1, true), "the tooltip says how to take it out")
+	Mock.Click(items.buttons[2], "RightButton")
+	equal(Categories.Assigned(858), nil, "the potion taken out")
+	equal(Shown(), "6948, 4540", "and gone from the box")
+	Mock.Click(items.buttons[1])
+	equal(Categories.Assigned(6948), key, "a left-click takes nothing out")
+
+	-- An item dropped on a category in the list goes into that one, which is
+	-- then shown.
+	local junk
+	for _, row in ipairs(page.rows) do
+		if row:IsShown() and row.key == "junk" then
+			junk = row
+		end
+	end
+	state.cursor = 2589
+	Mock.CallScript(junk, "OnReceiveDrag")
+	equal(state.cursor, nil, "the cloth goes back where it was")
+	equal(Categories.Assigned(2589), "junk", "and into Junk")
+	equal(Shown(), "2589", "Junk shown, with the cloth")
 	NoErrors(client)
 end)
 
@@ -1857,7 +2052,9 @@ test("other characters' stacks are merged too", function()
 	NoErrors(client)
 end)
 
-test("merging stops while a mailbox, trade, auction house or bank is open", function()
+-- A merchant too (2026-11-28): selling a merged tile sold its first stack,
+-- and the next click on it sold nothing until the tile was drawn again.
+test("merging stops while a merchant, mailbox, trade, auction house or bank is open", function()
 	local client = Start(function(_, state)
 		state.containers[1].items[2] = { id = 2589, count = 5 }
 		Bank(state)
@@ -1865,7 +2062,7 @@ test("merging stops while a mailbox, trade, auction house or bank is open", func
 	local state = client.state
 	local bags = OpenBags(client)
 	equal(TileCount(bags, 2589), 1, "merged")
-	for _, pair in ipairs({ { "MAIL_SHOW", "MAIL_CLOSED" }, { "TRADE_SHOW", "TRADE_CLOSED" }, { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" } }) do
+	for _, pair in ipairs({ { "MERCHANT_SHOW", "MERCHANT_CLOSED" }, { "MAIL_SHOW", "MAIL_CLOSED" }, { "TRADE_SHOW", "TRADE_CLOSED" }, { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" } }) do
 		Mock.Fire(state, pair[1])
 		Mock.Advance(state, 0.2)
 		equal(TileCount(bags, 2589), 2, "apart: " .. pair[1])
@@ -2263,6 +2460,117 @@ test("Find understands the keywords too", function()
 	Mock.Advance(client.state, 0.5)
 	check(TileFor(client.ns.find, 12345), "the unbound sword")
 	equal(TileFor(client.ns.find, 2589), nil, "no cloth")
+	NoErrors(client)
+end)
+
+-- The Find window's places, in order, without colors.
+local function FindPlaces(find)
+	local titles = {}
+	for i, title in ipairs(find.titles) do
+		titles[i] = Plain(title.section.title)
+	end
+	return table.concat(titles, "; ")
+end
+
+-- The names of the items Find shows in one place, or nil if it shows none.
+local function FoundIn(find, place)
+	for _, title in ipairs(find.titles) do
+		if Plain(title.section.title) == place then
+			return Names(title.section.records)
+		end
+	end
+	return nil
+end
+
+-- User request (2026-11-23): Find should show the gear that is equipped too.
+test("Find shows the gear each character has on", function()
+	local client = Start(function(_, state)
+		state.equipped[1] = { id = 10205 } -- the helm, on at login
+		state.equipped[18] = { id = 2512, count = 150 } -- a stack in the ranged slot (throwing weapons)
+		state.saved = Other({})
+		state.saved.characters["Aria-Doomhowl"].equipped = { [16] = { link = Mock.Link(1411), count = 1, quality = 0 } }
+	end)
+	local state, ns = client.state, client.ns
+	local char = client.env.KnapsackDB.characters["Vedek-Doomhowl"]
+	check(char.equipped[1] and char.equipped[1].link:find("Thick Plate Helm", 1, true) and char.equippedTime, "recorded at login")
+	equal(char.equipped[18].count, 150, "with a stack's count")
+	equal(char.equipped[1].quality, 2, "and the quality")
+
+	ns.OpenFind("helm")
+	Mock.Advance(state, 0.5)
+	local find = ns.find
+	equal(FindPlaces(find), "Vedek: equipped", "where the helm is")
+	find.searchBox:SetText("staff")
+	Mock.Advance(state, 0.5)
+	equal(FindPlaces(find), "Aria: equipped", "Aria's staff, as recorded when she last played")
+	find.searchBox:SetText("arrow")
+	Mock.Advance(state, 0.5)
+	equal(FindPlaces(find), "Vedek: equipped; Vedek: bags", "what a character has on comes before its bags")
+	equal(find.footer:GetText(), "350 found in 2 places", "the stack counted")
+
+	-- The sword put on while Find is open: it goes from the bags to the gear.
+	find.searchBox:SetText("monkey")
+	Mock.Advance(state, 0.5)
+	equal(FindPlaces(find), "Vedek: bags", "the sword in the bags")
+	Mock.Equip(state, 0, 8, 16)
+	Mock.Advance(state, 0.5)
+	equal(FindPlaces(find), "Vedek: equipped", "the sword put on")
+	check(char.equipped[16] and char.equipped[16].link:find("Monkey", 1, true), "and recorded")
+
+	-- A helm destroyed while worn changes the gear and nothing in the bags.
+	find.searchBox:SetText("helm")
+	Mock.Advance(state, 0.5)
+	state.equipped[1] = nil
+	Mock.Fire(state, "PLAYER_EQUIPMENT_CHANGED", 1, false)
+	Mock.Advance(state, 0.5)
+	check(find.message:IsShown() and find.message:GetText():find("helm", 1, true), "the helm is gone from Find")
+	equal(char.equipped[1], nil, "and from the record")
+	NoErrors(client)
+end)
+
+test("Find: gear that is on is worn, and bound if it binds", function()
+	local function Client(noIsBound)
+		return Start(function(env, state)
+			state.containers[0].items[8] = nil
+			state.equipped[16] = { id = 12345 } -- Bind on Equip: putting it on bound it
+			state.equipped[4] = { id = 16060 } -- a shirt that never binds
+			if noIsBound then
+				env.C_Item.IsBound = nil
+			end
+		end)
+	end
+	local client = Client()
+	local function Search(text)
+		client.ns.OpenFind(text)
+		Mock.Advance(client.state, 0.5)
+		return FoundIn(client.ns.find, "Vedek: equipped") or ""
+	end
+	equal(Search("boe"), "", "no BoE on the sword that was put on")
+	equal(Search("soulbound"), "Green Sword of the Monkey", "it is soulbound")
+	equal(Search("tradable"), "Common White Shirt", "the shirt is not")
+	local worn = Search("worn")
+	check(worn:find("Monkey", 1, true) and worn:find("Shirt", 1, true), "all of it is worn: " .. worn)
+	equal(Search("unworn"), "", "none of it unworn")
+	NoErrors(client)
+
+	-- A client that cannot say counts gear that is on as bound.
+	client = Client(true)
+	local bound = Search("soulbound")
+	check(bound:find("Monkey", 1, true) and bound:find("Shirt", 1, true), "both bound: " .. bound)
+	NoErrors(client)
+end)
+
+test("the gear is not recorded while leaving the world", function()
+	local client = Start(function(_, state)
+		state.equipped[1] = { id = 10205 }
+	end)
+	local state = client.state
+	local char = client.env.KnapsackDB.characters["Vedek-Doomhowl"]
+	Mock.Fire(state, "PLAYER_LEAVING_WORLD")
+	state.equipped[1] = nil -- on the way out, the client may empty everything
+	Mock.Fire(state, "PLAYER_EQUIPMENT_CHANGED", 1, false)
+	Mock.Advance(state, 0.5)
+	check(char.equipped[1], "the helm still recorded")
 	NoErrors(client)
 end)
 

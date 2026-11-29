@@ -149,9 +149,26 @@ function Methods:Show()
 	end
 end
 
+-- As in the game, a click under way (Mock.Press) is lost when its button, or
+-- a frame it is in, is hidden before the mouse button comes up, even if it is
+-- shown again straight away.
+local function CancelPress(frame)
+	local state = rawget(frame, "__state")
+	local pressed = state and state.pressed
+	local f = pressed and pressed.frame
+	while f do
+		if f == frame then
+			state.pressed = nil
+			return
+		end
+		f = f.__parent
+	end
+end
+
 function Methods:Hide()
 	if self.__shown then
 		rawset(self, "__shown", false)
+		CancelPress(self)
 		CallScript(self, "OnHide")
 	end
 end
@@ -797,7 +814,7 @@ local KNOWN_EVENTS = {
 	"PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "MAIL_SHOW", "MAIL_CLOSED", "TRADE_SHOW", "TRADE_CLOSED",
 	"AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED", "UI_SCALE_CHANGED",
 	"DISPLAY_SIZE_CHANGED", "UNIT_SPELLCAST_SUCCEEDED", "MAIL_INBOX_UPDATE", "MAIL_SEND_SUCCESS", "MAIL_FAILED",
-	"PLAYER_EQUIPMENT_CHANGED",
+	"PLAYER_EQUIPMENT_CHANGED", "MERCHANT_SHOW", "MERCHANT_CLOSED",
 }
 
 -- Events only one kind of client has.
@@ -1434,6 +1451,25 @@ function Mock.New(options)
 			end
 			return item.guid
 		end,
+		-- Soulbound: a bag slot's item when marked bound; worn gear also when
+		-- it binds on pickup or on equip (putting it on bound it).
+		IsBound = function(location)
+			local item
+			if location.equipSlot then
+				item = state.equipped[location.equipSlot]
+				local bind = item and Mock.Extra(item.id).bind
+				if bind == 1 or bind == 2 then
+					return true
+				end
+			else
+				local c = Mock.Container(state, location.bag)
+				item = c and c.items[location.slot]
+			end
+			if not item then
+				error("IsBound: no item at that location")
+			end
+			return item.bound == true
+		end,
 	}
 	env.ItemLocation = {
 		CreateFromBagAndSlot = function(_, bag, slot)
@@ -1632,6 +1668,14 @@ function Mock.New(options)
 	env.GetInventoryItemTexture = function(_, slot)
 		local id = state.InventoryItem(slot)
 		return id and Mock.ITEMS[id][6]
+	end
+	env.GetInventoryItemQuality = function(_, slot)
+		local id = state.InventoryItem(slot)
+		return id and Mock.ITEMS[id][2]
+	end
+	env.GetInventoryItemCount = function(_, slot)
+		local id, item = state.InventoryItem(slot)
+		return id and (item and item.count or 1) or 0
 	end
 	env.PickupBagFromSlot = function(slot)
 		state.bagMoves[#state.bagMoves + 1] = "pickup " .. slot
@@ -1839,6 +1883,21 @@ end
 
 function Mock.Click(frame, button)
 	CallScript(frame, "OnClick", button or "LeftButton")
+end
+
+-- A click in two halves, for what happens in between: the mouse button goes
+-- down on a frame, and later comes up (Mock.Release), when the frame is
+-- clicked unless the click was lost (see CancelPress).
+function Mock.Press(state, frame, button)
+	state.pressed = { frame = frame, button = button or "LeftButton" }
+end
+
+function Mock.Release(state)
+	local pressed = state.pressed
+	state.pressed = nil
+	if pressed and pressed.frame:IsVisible() then
+		CallScript(pressed.frame, "OnClick", pressed.button)
+	end
 end
 
 return Mock

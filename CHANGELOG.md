@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- **Find shows what your characters have on.** Each character's equipped gear is a place of its own in Find, before their bags. For the character you are playing it is what you have on right now; your other characters' gear shows once you have logged in with them. Gear you have on counts as worn, and as soulbound if it binds.
+- **Put items in a category from the options.** A category is only in the bags once something is in it, so a new one without rules had no title to drop items on. On the Categories page, a box under the rules shows the items dropped into the category: drag an item from your bags onto its **+**, or onto the category's name in the list, to put it there, and right-click one in the box to take it out. **Category settings...** in a title's right-click menu now opens on that category.
+- **No more lost clicks while selling or banking.** Selling items one after another, or moving them to and from the bank, a click within a second or so of the last one could do nothing: each change drew the bags again, and that dropped a click under way. The bags are now drawn again in place, so every click lands.
+- **Stacks show one by one at a merchant**, as at the bank and the mailbox, so each sells with one click. A merged tile sold one stack, and the next click on it did nothing until it was drawn with the next stack.
+
 ## 1.1.1
 
 - **The open bags and bank follow every change again.** Since Forever's patch of November 20 the game can leave out the realm's name. Knapsack then could not tell which character you were playing, so it saved nothing and the open windows stopped changing: a sold item stayed, and gear you put on kept its old icon. Now your character keeps its own record without the realm, even when another of your characters has the same name on another realm.

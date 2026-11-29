@@ -80,6 +80,15 @@ local function Tile_OnEnter(self)
 	ShowTooltip(self)
 end
 
+-- A tile drawn again with its tooltip showing: the tooltip shows what the
+-- tile shows now, or goes if that is nothing.
+local function RefreshTooltip(tile)
+	if GameTooltip:IsOwned(tile) then
+		GameTooltip:Hide()
+		ShowTooltip(tile)
+	end
+end
+
 local function Tile_OnLeave(self)
 	self.hover:Hide()
 	if GameTooltip:IsOwned(self) then
@@ -205,6 +214,18 @@ function Tiles.Acquire(parent, level)
 	tile:SetAlpha(1)
 	tile:Show()
 	return tile
+end
+
+-- A tile drawn again, for whatever goes in its place now (see Window.lua:
+-- Draw). It is not hidden, and the button over it stays until another item
+-- needs it, so that a click under way is not lost.
+function Tiles.Keep(tile, level)
+	if tile:GetFrameLevel() ~= level then
+		tile:SetFrameLevel(level)
+		tile.cooldown:SetFrameLevel(level + 1)
+		tile.overlay:SetFrameLevel(level + 2)
+	end
+	tile:ClearAllPoints()
 end
 
 function Tiles.Release(tile)
@@ -356,6 +377,7 @@ function Tiles.Set(tile, rec, size)
 	end
 	Tiles.UpdateCooldown(tile)
 	tile.hover:Hide()
+	RefreshTooltip(tile)
 end
 
 -- Draws the place of an item that has left while the window stays open (see
@@ -376,6 +398,7 @@ function Tiles.SetGap(tile, size)
 	tile.glow:Hide()
 	tile.cooldown:Hide()
 	tile.hover:Hide()
+	RefreshTooltip(tile)
 end
 
 -- Draws the free slots of one bag family: entry = { count, bag, slot, name,
@@ -396,6 +419,7 @@ function Tiles.SetFree(tile, entry, size)
 	tile.glow:Hide()
 	tile.cooldown:Hide()
 	tile.hover:Hide()
+	RefreshTooltip(tile)
 end
 
 -- Dims tiles that do not match the search.
@@ -514,13 +538,24 @@ function Secure.Get(bag, slot)
 end
 
 -- Lays the button for bag/slot over the tile. Returns nil (and the tile keeps
--- the mouse) when the button cannot be made yet because of combat.
+-- the mouse) when the button cannot be made yet because of combat. A button
+-- already over the tile is left as it is: hiding it, even for a moment, would
+-- lose a click under way.
 function Secure.Attach(tile, bag, slot)
 	local button = Secure.Get(bag, slot) or Create(bag, slot)
 	if not button then
+		Secure.Detach(tile)
 		Secure.short = true
 		return nil
 	end
+	if buttonOf[tile] == button and tileOf[button] == tile then
+		local level = tile:GetFrameLevel() + 5
+		if button:GetFrameLevel() ~= level then
+			button:SetFrameLevel(level)
+		end
+		return button
+	end
+	Secure.Detach(tile) -- the button of what the tile showed before
 	local previous = tileOf[button]
 	if previous and previous ~= tile then
 		buttonOf[previous] = nil

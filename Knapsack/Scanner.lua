@@ -12,9 +12,10 @@ local C, DB = ns.C, ns.DB
 -- A character stores .bags and .bank as [bagID] = container (containers have
 -- .name, bags and Classic bank bags also the .link of the bag itself, bank
 -- tabs an .icon), plus .bagsTime and .bankTime, and on Classic .bankBagSlots,
--- the bank bag slots bought. The mail is in .mail (see Mail.lua). A guild
--- vault stores .tabs[tab] = { name, icon, viewable, items, time }, .money and
--- .time.
+-- the bank bag slots bought. The mail is in .mail (see Mail.lua). The gear the
+-- character has on is in .equipped[slot] = { link, count, quality, bound }
+-- (1 head ... 19 tabard), with .equippedTime. A guild vault stores
+-- .tabs[tab] = { name, icon, viewable, items, time }, .money and .time.
 
 local Scanner = {}
 ns.Scanner = Scanner
@@ -313,11 +314,13 @@ end
 -- Item panels
 --------------------------------------------------------------------------------
 
--- Windows that take items from the bags one slot at a time: the mailbox's
--- send page, trade, the auction house, the bank and the guild vault. A merged
--- tile only hands over the stack under it, so while one of these is open the
--- live bags show every stack on its own (see Window.lua). "panels" is sent
--- when that changes.
+-- Windows that take items from the bags one slot at a time: a merchant, the
+-- mailbox's send page, trade, the auction house, the bank and the guild vault.
+-- A merged tile only hands over the stack under it, so while one of these is
+-- open the live bags show every stack on its own (see Window.lua): at a
+-- merchant, selling a merged tile's stacks one after another meant waiting
+-- for the tile to be drawn with the next stack. "panels" is sent when that
+-- changes.
 local panels = {}
 
 local function SetPanel(key, open)
@@ -357,6 +360,12 @@ C.On("MAIL_SHOW", function()
 end)
 C.On("MAIL_CLOSED", function()
 	SetPanel("mail", false)
+end)
+C.On("MERCHANT_SHOW", function()
+	SetPanel("merchant", true)
+end)
+C.On("MERCHANT_CLOSED", function()
+	SetPanel("merchant", false)
 end)
 C.On("TRADE_SHOW", function()
 	SetPanel("trade", true)
@@ -610,22 +619,65 @@ local function GuildSlotsChanged()
 end
 
 --------------------------------------------------------------------------------
--- Noting the gear worn
+-- The gear the character has on
 --------------------------------------------------------------------------------
 
--- Notes the GUIDs of the gear the character has on. If any is new, the bags
--- and bank are read again, so it shows as worn once it is taken off.
+local FIRST_EQUIPPED, LAST_EQUIPPED = _G.INVSLOT_FIRST_EQUIPPED or 1, _G.INVSLOT_LAST_EQUIPPED or 19
+
+-- What the player has on, as [slot] = { link, count, quality, bound }: 1 head
+-- ... 19 tabard. The Classic ammo slot (0) only points at ammo in the bags,
+-- which are searched anyway, so it is left out.
+function Scanner.LiveEquipped()
+	local equipped = {}
+	for slot = FIRST_EQUIPPED, LAST_EQUIPPED do
+		local link, quality, count = C.EquippedItem(slot)
+		if link then
+			equipped[slot] = { link = link, count = count, quality = quality, bound = C.EquippedItemBound(slot) or nil }
+		end
+	end
+	return equipped
+end
+
+-- Records of the gear a character has on, for the Find window. All of it is
+-- worn, of course.
+function Scanner.EquippedRecords(equipped)
+	local records = {}
+	for slot, item in pairs(equipped) do
+		records[#records + 1] = {
+			link = item.link,
+			count = item.count or 1,
+			quality = item.quality,
+			bound = item.bound,
+			worn = true,
+			equipSlot = slot,
+			position = slot,
+		}
+	end
+	return records
+end
+
+-- Records the gear the character has on, and notes its GUIDs as worn. If any
+-- of it is new, the bags and bank are read again, so it shows as worn once it
+-- is taken off. As with the bags, nothing is recorded between leaving the
+-- world and entering it again, when the client may have emptied them.
 local function NoteEquipped()
-	local worn = inWorld and WornList()
-	if not worn then
+	if not inWorld then
 		return
 	end
-	local now, added = time(), false
-	for slot = _G.INVSLOT_FIRST_EQUIPPED or 1, _G.INVSLOT_LAST_EQUIPPED or 19 do
-		local guid = C.EquippedItemGUID(slot)
-		if guid then
-			added = added or not worn[guid]
-			worn[guid] = now
+	local char = DB.PlayerCharacter()
+	if char then
+		char.equipped = Scanner.LiveEquipped()
+		char.equippedTime = time()
+	end
+	local worn, added = WornList(), false
+	if worn then
+		local now = time()
+		for slot = FIRST_EQUIPPED, LAST_EQUIPPED do
+			local guid = C.EquippedItemGUID(slot)
+			if guid then
+				added = added or not worn[guid]
+				worn[guid] = now
+			end
 		end
 	end
 	if added then
@@ -634,6 +686,7 @@ local function NoteEquipped()
 			QueueBank()
 		end
 	end
+	ns.Send("equipped", DB.PlayerKey())
 end
 
 -- Forgets gear not seen for a year.

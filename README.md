@@ -17,7 +17,7 @@ characters' bags can be looked at from anywhere.
 - **Your own categories.** A category can take items by quality, item type,
   binding (such as Bind on Equip gear that is not bound yet), whether you have
   worn the gear, or part of their name, and you can drop any item onto a
-  category's title to keep it there.
+  category's title, or onto the category in the options, to keep it there.
 - **Sort by price.** Items in a category can be sorted by what each stack is
   worth, most or least valuable first: by vendor price, or by auction price
   from Auctionator or TradeSkillMaster where one of them knows it. As with
@@ -25,7 +25,8 @@ characters' bags can be looked at from anywhere.
   BoE and BoU marks move to the top corner to make room. If an item has no
   auction price, its tooltip says the vendor price was used.
 - **Find anything.** Type part of an item's name to see every place you have
-  it: each character's bags, bank and mail, and your guild vaults.
+  it: what each character has equipped, its bags, bank and mail, and your
+  guild vaults.
 - **Search keywords.** Every search box also takes words such as `boe`,
   `soulbound`, `junk`, `epic`, `gear` or `ilvl>30` (see
   [Searching](#searching)).
@@ -55,8 +56,8 @@ characters' bags can be looked at from anywhere.
   smallest stack first, and for items with charges (such as Wizard Oil) the
   one with the fewest charges left; its tooltip lists the charges of each.
   Gear always shows piece by piece, and everything in your bags shows stack by
-  stack while a mailbox's send page, a trade, the auction house, the bank or
-  the guild vault is open, since those take one stack at a time.
+  stack while a merchant, a mailbox's send page, a trade, the auction house,
+  the bank or the guild vault is open, since those take one stack at a time.
 - **Charges on other characters' items.** The game only shows an item's
   charges for your own bags, so Knapsack records them, and other characters'
   items show theirs in the tooltip.
@@ -157,9 +158,10 @@ opens its windows to look at them.
   moves, and near the bottom of the screen it scrolls instead.
   Closing the window, the broom, or changing the options or
   categories lays everything out afresh, and so does a window that makes
-  merged stacks come apart (a mailbox's send page, trade, the auction house,
-  the bank or the guild vault). The bank window works the same way at the
-  bank. Turn it off with **Keep items in place while a window is open** in the
+  merged stacks come apart (a merchant, a mailbox's send page, trade, the
+  auction house, the bank or the guild vault). The bank window works the same
+  way at the bank. Turn it off with **Keep items in place while a window is
+  open** in the
   options.
 - **Category titles:** drop an item on a title to keep that item in that
   category from now on. Middle-click the item to put it back where it would go
@@ -249,9 +251,11 @@ match all of them:
 
 The magnifier in the bags window (or `/knapsack find linen`) opens **Find**.
 Type at least two letters of an item's name and it shows every place you have
-that item, one section per place: each character's bags, bank and mail, and
-each guild vault, starting with the character you are playing. The footer adds
-them all up, and each item's tooltip says who has how many.
+that item, one section per place: what each character has equipped, its bags,
+bank and mail, and each guild vault, starting with the character you are
+playing. Another character's gear shows once you have logged in with it. The
+footer adds them all up, and each item's tooltip says who has how many in
+their bags, banks and mail.
 
 ### The guild vault
 
@@ -298,8 +302,12 @@ options.
   sort by (vendor, or auction where Auctionator or TradeSkillMaster knows it),
   whether each item shows that price, the junk options and the tooltip counts.
 - **Categories:** show, hide, rename and reorder categories; make your own with
-  rules for quality, item type, binding, worn gear and name; forget items
-  dropped into a category. For a group of Bind on Equip items you can still
+  rules for quality, item type, binding, worn gear and name; see the items
+  dropped into a category, and add or take out items there. A category is only
+  in the bags once something is in it, so a new one with no rules gets its
+  first items here: drag an item from your bags onto the **+** in its box, or
+  onto its name in the list. Right-click an item in the box to take it out,
+  or forget them all. For a group of Bind on Equip items you can still
   sell, make a category and set only its Binding to "Bind on Equip, not bound
   yet"; for gear to get rid of, set only its Worn to "Gear you have not worn".
 - **Characters:** forget characters and guild vaults you no longer play. On

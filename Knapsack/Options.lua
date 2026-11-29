@@ -1,6 +1,6 @@
 local _, ns = ...
 local L, C, DB, W = ns.L, ns.C, ns.DB, ns.W
-local Categories = ns.Categories
+local Categories, Items = ns.Categories, ns.Items
 
 -- The options window: General, Categories and Characters. /knapsack options, the
 -- cog in the bags window, or the game's AddOns options open it.
@@ -9,7 +9,8 @@ local Options = {}
 ns.Options = Options
 
 local _G = _G
-local ipairs, pairs, format, max = ipairs, pairs, string.format, math.max
+local ipairs, pairs, format, max, tonumber = ipairs, pairs, string.format, math.max, tonumber
+local floor, ceil, sort = math.floor, math.ceil, table.sort
 
 local WIDTH, HEIGHT = 660, 670
 local ROW_HEIGHT = 22
@@ -130,14 +131,14 @@ local function BuildGeneral(page)
 		L["An item you sell, deposit or use up leaves a gap in the bags or bank, so the rest stay where they are until you close the window. An item that comes in takes a gap in its own category if there is one, else it goes in Just added, at the very end."]))
 	left:Skip(6)
 	left:Add(W.Header(page, L["Tips"], 300))
-	left:Add(W.Note(page, L["Drop an item on a category's title in the bags to keep it in that category. Middle-click the item to undo it."], 300))
+	left:Add(W.Note(page, L["Drop an item on a category's title in the bags, or on the category on the Categories page, to keep it in that category. Middle-click the item to undo it."], 300))
 	left:Add(W.Note(page, L["Point at your gold in the bags to see every character's gold."], 300))
 	left:Add(W.Note(page, L["The bank, mailbox and guild vault are recorded each time you visit them, and every character's bags each time you play them. Mail between your characters is recorded as it is sent."], 300))
 
 	local right = NewColumn(page, 340, -8)
 	right:Add(W.Header(page, L["Items"], 300))
 	right:Add(W.Checkbox(page, L["Merge stacks of the same item"], Get("mergeStacks"), Set("mergeStacks"),
-		L["All stacks of an item show as one, with the total. Using it takes from the smallest stack first, or, for items with charges such as Wizard Oil, the one with the fewest charges left. Gear always shows piece by piece, and everything in your bags shows stack by stack while a mailbox, trade, auction house, bank or guild vault is open."]))
+		L["All stacks of an item show as one, with the total. Using it takes from the smallest stack first, or, for items with charges such as Wizard Oil, the one with the fewest charges left. Gear always shows piece by piece, and everything in your bags shows stack by stack while a merchant, mailbox, trade, auction house, bank or guild vault is open."]))
 	right:Add(W.Checkbox(page, L["Put new items first"], Get("newFirst"), Set("newFirst"),
 		L["Items you just got go in a New section at the top of the bags until you close them."]))
 	right:Add(W.Checkbox(page, L["Show the item level on gear"], Get("itemLevel"), Set("itemLevel"),
@@ -177,9 +178,24 @@ local listScroll, listContent
 local rows = {}
 local detail = {}
 
+-- An item held on the cursor goes into a category, and back to where it was
+-- picked up from. False when no item is held.
+local function TakeCursorItem(key)
+	local kind, itemID = GetCursorInfo()
+	kind, itemID = C.Clean(kind), C.Clean(itemID)
+	if kind ~= "item" or not itemID or not key then
+		return false
+	end
+	ClearCursor()
+	Categories.Assign(itemID, key)
+	return true
+end
+
+-- Clicking a category shows it; an item dropped on it goes into it.
 local function Row_OnClick(row)
 	selectedKey = row.key
 	W.CloseMenu()
+	TakeCursorItem(row.key)
 	Options:RefreshCategories()
 end
 
@@ -235,18 +251,141 @@ local function CreateRow()
 	row.up:SetPoint("RIGHT", row.down, "LEFT", -4, 0)
 
 	row:SetScript("OnClick", Row_OnClick)
+	row:SetScript("OnReceiveDrag", Row_OnClick)
 	rows[#rows + 1] = row
 	return row
 end
 
-local function AssignedCount(key)
-	local count = 0
-	for _, assigned in pairs(DB.categories.items or {}) do
-		if assigned == key then
-			count = count + 1
+-- The items put in the category shown, as icons, with a slot to drop more on:
+-- a category is only in the bags once something is in it, so a new one with
+-- no rules has no title there to drop items on.
+local ITEM_SIZE, ITEM_GAP = 26, 4
+local ITEMS_WIDTH = 330
+local ITEMS_HEIGHT = 3 * (ITEM_SIZE + ITEM_GAP) + ITEM_GAP -- three rows, then it scrolls
+local QUESTION_MARK = "Interface\\Icons\\INV_Misc_QuestionMark"
+local itemsScroll, itemsContent
+local itemButtons = {}
+
+-- The items put in a category, by name.
+local function AssignedItems(key)
+	local list = {}
+	for itemID, assigned in pairs(DB.categories.items or {}) do
+		itemID = tonumber(itemID)
+		if assigned == key and itemID then
+			list[#list + 1] = { itemID = itemID, info = Items.Get("item:" .. itemID, itemID) }
 		end
 	end
-	return count
+	sort(list, function(a, b)
+		if a.info.lowerName ~= b.info.lowerName then
+			return a.info.lowerName < b.info.lowerName
+		end
+		return a.itemID < b.itemID
+	end)
+	return list
+end
+
+local function PaintEdges(edges, r, g, b)
+	for _, edge in ipairs(edges) do
+		edge:SetColorTexture(r, g, b, 1)
+	end
+end
+
+local function TakeIntoSelected()
+	TakeCursorItem(selectedKey)
+end
+
+local function ItemButton_OnEnter(self)
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetHyperlink("item:" .. self.itemID)
+	GameTooltip:AddLine(L["Right-click to take it out of this category."], 0.6, 0.6, 0.6, true)
+	GameTooltip:Show()
+end
+
+local function ItemButton_OnLeave(self)
+	if GameTooltip:IsOwned(self) then
+		GameTooltip:Hide()
+	end
+end
+
+local function ItemButton_OnClick(self, button)
+	if TakeCursorItem(selectedKey) then
+		return
+	end
+	if button == "RightButton" or button == "MiddleButton" then
+		Categories.Unassign(self.itemID)
+	end
+end
+
+local function CreateItemButton()
+	local button = CreateFrame("Button", nil, itemsContent)
+	button:SetSize(ITEM_SIZE, ITEM_SIZE)
+	button:RegisterForClicks("AnyUp")
+	W.Background(button, W.COLORS.control)
+	button.icon = button:CreateTexture(nil, "ARTWORK")
+	button.icon:SetPoint("TOPLEFT", 1, -1)
+	button.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	button.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	button.border = W.Border(button)
+	local highlight = button:CreateTexture(nil, "HIGHLIGHT")
+	highlight:SetAllPoints()
+	highlight:SetColorTexture(1, 1, 1, 0.15)
+	button:SetScript("OnEnter", ItemButton_OnEnter)
+	button:SetScript("OnLeave", ItemButton_OnLeave)
+	button:SetScript("OnClick", ItemButton_OnClick)
+	button:SetScript("OnReceiveDrag", TakeIntoSelected)
+	itemButtons[#itemButtons + 1] = button
+	return button
+end
+
+local function CreateAddSlot()
+	local add = CreateFrame("Button", nil, itemsContent)
+	add:SetSize(ITEM_SIZE, ITEM_SIZE)
+	add:RegisterForClicks("AnyUp")
+	W.Background(add, W.COLORS.control)
+	W.Border(add, W.COLORS.accent)
+	add.text = add:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+	add.text:SetPoint("CENTER", 0, 1)
+	add.text:SetText("+")
+	local highlight = add:CreateTexture(nil, "HIGHLIGHT")
+	highlight:SetAllPoints()
+	highlight:SetColorTexture(1, 1, 1, 0.15)
+	add:SetScript("OnClick", TakeIntoSelected)
+	add:SetScript("OnReceiveDrag", TakeIntoSelected)
+	W.SetTooltip(add, L["Add an item"], L["Drag an item from your bags onto this, or pick one up and click here, to keep it in this category."])
+	add:SetScript("OnEnter", W.ShowTooltip)
+	add:SetScript("OnLeave", W.HideTooltip)
+	return add
+end
+
+-- Draws the items put in a category, the drop slot last. Returns how many.
+local function RefreshItems(key)
+	local list = key and AssignedItems(key) or {}
+	local step = ITEM_SIZE + ITEM_GAP
+	local perRow = floor((ITEMS_WIDTH - 12 - ITEM_GAP) / step) -- room for the scroll bar
+	local function Place(frame, index)
+		frame:ClearAllPoints()
+		frame:SetPoint("TOPLEFT", itemsContent, "TOPLEFT", ITEM_GAP + (index % perRow) * step, -ITEM_GAP - floor(index / perRow) * step)
+	end
+	local plain = W.COLORS.border
+	for i, entry in ipairs(list) do
+		local button = itemButtons[i] or CreateItemButton()
+		button.itemID = entry.itemID
+		button.icon:SetTexture(entry.info.icon or QUESTION_MARK)
+		local quality = entry.info.quality
+		if quality and quality > 1 then
+			PaintEdges(button.border, C.QualityColor(quality))
+		else
+			PaintEdges(button.border, plain[1], plain[2], plain[3])
+		end
+		Place(button, i - 1)
+		button:Show()
+	end
+	for i = #list + 1, #itemButtons do
+		itemButtons[i]:Hide()
+	end
+	Place(itemsScroll.add, #list)
+	itemsScroll:SetContentHeight(ITEM_GAP + ceil((#list + 1) / perRow) * step, ITEMS_HEIGHT)
+	return #list
 end
 
 function Options:RefreshCategories()
@@ -286,11 +425,11 @@ function Options:RefreshDetail()
 	local key = selectedKey
 	local custom = key and Categories.Custom(key)
 	detail.title:SetText(key and Categories.Name(key) or "")
-	detail.description:SetText(custom and L["A category of your own. It takes every item that matches all of its rules, and items dropped on its title. With no rules it only holds dropped items. For a Bind on Equip group, set Binding and leave the rest; for gear to get rid of, set Worn to gear you have not worn."] or DESCRIPTIONS[key] or "")
+	detail.description:SetText(custom and L["A category of your own. It takes every item that matches all of its rules, and items dropped on its title in the bags or in the box below. With no rules it only holds those. For a Bind on Equip group, set Binding and leave the rest; for gear to get rid of, set Worn to gear you have not worn."] or DESCRIPTIONS[key] or "")
 	for _, widget in ipairs(detail.customOnly) do
 		widget:SetShown(custom ~= nil)
 	end
-	local assigned = key and AssignedCount(key) or 0
+	local assigned = RefreshItems(key)
 	detail.assigned:SetText(format(L["Items dropped into this category: %d"], assigned))
 	detail.forget:SetActive(assigned > 0)
 	W.RefreshAll()
@@ -342,7 +481,7 @@ local function BuildCategories(page)
 	local new = W.Button(page, L["New category"], 130, 22, function()
 		selectedKey = Categories.AddCustom(L["New category"], {})
 		Options:RefreshCategories()
-	end, L["Adds a category of your own. Give it rules, such as a quality or an item type, or drop items on its title."])
+	end, L["Adds a category of your own. Give it rules, such as a quality or an item type, or drop items into it."])
 	new:SetPoint("BOTTOMLEFT", 12, 10)
 
 	local x = 300
@@ -379,6 +518,17 @@ local function BuildCategories(page)
 	})))
 	column:Skip(4)
 	detail.assigned = column:Add(page:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"), 14)
+	itemsScroll, itemsContent = W.ScrollFrame(page)
+	itemsScroll:SetSize(ITEMS_WIDTH, ITEMS_HEIGHT)
+	W.Background(itemsScroll, W.COLORS.panel)
+	-- An item dropped anywhere in the box goes in too.
+	itemsScroll:EnableMouse(true)
+	itemsScroll:SetScript("OnReceiveDrag", TakeIntoSelected)
+	itemsScroll:SetScript("OnMouseUp", TakeIntoSelected)
+	itemsScroll.add = CreateAddSlot()
+	itemsScroll.buttons = itemButtons
+	page.items, page.rows = itemsScroll, rows
+	column:Add(itemsScroll, ITEMS_HEIGHT)
 	detail.forget = column:Add(W.Button(page, L["Forget dropped items"], 160, 22, function()
 		local key = selectedKey
 		for itemID, assigned in pairs(DB.categories.items or {}) do
@@ -388,15 +538,15 @@ local function BuildCategories(page)
 		end
 		Options:RefreshCategories()
 	end, L["Items dropped into this category go back to where they would go on their own."]))
-	column:Skip(8)
-	Custom(column:Add(W.Button(page, L["Delete category"], 160, 22, function()
+	local delete = Custom(W.Button(page, L["Delete category"], 160, 22, function()
 		local key = selectedKey
 		W.Confirm(format(L["Delete the category \"%s\"?"], Categories.Name(key)), function()
 			Categories.DeleteCustom(key)
 			selectedKey = nil
 			Options:RefreshCategories()
 		end)
-	end)))
+	end))
+	delete:SetPoint("LEFT", detail.forget, "RIGHT", 8, 0)
 end
 
 --------------------------------------------------------------------------------
@@ -508,6 +658,7 @@ function Options:Build()
 		page:Hide()
 		pages[i] = page
 	end
+	window.pages = pages
 	BuildGeneral(pages[1])
 	BuildCategories(pages[2])
 	BuildCharacters(pages[3])
@@ -546,8 +697,12 @@ function Options:Refresh()
 	self:RefreshCharacters()
 end
 
--- tab: "general", "categories" or "characters".
-function Options.Open(tab)
+-- tab: "general", "categories" or "characters"; key: the category for the
+-- Categories page to show.
+function Options.Open(tab, key)
+	if key and Categories.Exists(key) then
+		selectedKey = key
+	end
 	if not window then
 		Options:Build()
 	end

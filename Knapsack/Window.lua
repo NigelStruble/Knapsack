@@ -203,8 +203,8 @@ end
 Window.Merge = Merge
 
 -- Whether a window's records are merged. The live bags and bank are not
--- while a mailbox, trade, auction house, bank or guild vault is open (see
--- Scanner.PanelOpen): those take a merged tile's first stack only.
+-- while a merchant, mailbox, trade, auction house, bank or guild vault is
+-- open (see Scanner.PanelOpen): those take a merged tile's first stack only.
 local function Merging(live)
 	return DB.settings.mergeStacks and not (live and Scanner.PanelOpen())
 end
@@ -678,8 +678,10 @@ end
 -- Finding an item anywhere
 --------------------------------------------------------------------------------
 
--- Everywhere your items are, as { title, records }: each character's bags,
--- bank and mail (the logged-in character first), then each guild vault.
+-- Everywhere your items are, as { title, records }: what each character has
+-- on, its bags, bank and mail (the logged-in character first), then each
+-- guild vault. Gear is only known for characters that have logged in since
+-- Knapsack began recording it.
 local function Places()
 	local places = {}
 	local playerKey = DB.PlayerKey()
@@ -694,6 +696,10 @@ local function Places()
 		local key, char = entry.key, entry.char
 		local own = key == playerKey
 		local name = C.ColorText(DB.DisplayName(char) or key, C.ClassColor(char.class))
+		local equipped = own and Scanner.LiveEquipped() or char.equipped
+		if equipped then
+			places[#places + 1] = { title = format(L["%s: equipped"], name), records = Scanner.EquippedRecords(equipped) }
+		end
 		local bags = own and Scanner.LiveBags() or char.bags
 		if bags then
 			places[#places + 1] = { title = format(L["%s: bags"], name), records = Scanner.Records(bags) }
@@ -717,7 +723,7 @@ end
 function prototype:FindModel()
 	local test = self.searchTest
 	if not test or #self.search < MIN_FIND then
-		return { message = L["Type part of an item's name to find it on all your characters: in their bags, banks and mail, and in your guild vaults. Keywords work too: boe, soulbound, epic, ilvl>30 and more (point at the box)."] }
+		return { message = L["Type part of an item's name to find it on all your characters: equipped, in their bags, banks and mail, and in your guild vaults. Keywords work too: boe, soulbound, epic, ilvl>30 and more (point at the box)."] }
 	end
 	local sections, total = {}, 0
 	for i, place in ipairs(Places()) do
@@ -828,7 +834,7 @@ local function Title_OnClick(self, button)
 			Categories.Move(key, 1)
 		end)
 		root:CreateButton(L["Category settings..."], function()
-			ns.Options.Open("categories")
+			ns.Options.Open("categories", key)
 		end)
 	end)
 end
@@ -883,11 +889,7 @@ end
 -- Drawing
 --------------------------------------------------------------------------------
 
-function prototype:ReleaseAll()
-	for i = #self.tiles, 1, -1 do
-		Tiles.Release(self.tiles[i])
-		self.tiles[i] = nil
-	end
+function prototype:ReleaseTitles()
 	for i = #self.titles, 1, -1 do
 		local title = self.titles[i]
 		title:Hide()
@@ -898,8 +900,15 @@ function prototype:ReleaseAll()
 	end
 end
 
+-- The tiles are drawn again where they are, the first over the first item and
+-- so on, and Blizzard's button over a tile stays while the tile shows the same
+-- slot. In the bags, every item sold or put in the bank draws the window a few
+-- times in the next second, and hiding those buttons and showing them again
+-- lost the click on the next item when it came then.
 function prototype:Draw(model)
-	self:ReleaseAll()
+	local old = self.tiles
+	self.tiles = {}
+	self:ReleaseTitles()
 	self.live = model.live and true or false -- its items can be used and moved
 	self.sections = model.sections
 	local settings = DB.settings
@@ -936,7 +945,14 @@ function prototype:Draw(model)
 		title:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
 		title:SetWidth(width)
 		for i, item in ipairs(items) do
-			local tile = Tiles.Acquire(content, level)
+			local n = #self.tiles + 1
+			local tile = old[n]
+			if tile then
+				old[n] = nil
+				Tiles.Keep(tile, level)
+			else
+				tile = Tiles.Acquire(content, level)
+			end
 			if section.free then
 				Tiles.SetFree(tile, item, size)
 			elseif item.gap then
@@ -948,11 +964,16 @@ function prototype:Draw(model)
 			tile:SetPoint("TOPLEFT", content, "TOPLEFT", x + col * (size + GAP), -(y + TITLE_H + row * (size + GAP)))
 			if model.live and item.bag and item.slot then
 				Tiles.Secure.Attach(tile, item.bag, item.slot)
+			else
+				Tiles.Secure.Detach(tile)
 			end
-			self.tiles[#self.tiles + 1] = tile
+			self.tiles[n] = tile
 		end
 		x = x + width + SECTION_GAP
 		rowHeight = max(rowHeight, height)
+	end
+	for _, tile in pairs(old) do -- tiles no longer needed
+		Tiles.Release(tile)
 	end
 	if self.places then
 		self.places.widths = widths
@@ -1544,7 +1565,7 @@ function Window.Create(kind)
 	if kind == "bags" then
 		frame.findButton = AddButton(W.IconButton(header, 22, "common-search-magnifyingglass", SEARCH_ICON, function()
 			ns.OpenFind(frame.searchBox:GetText())
-		end, L["Find"], L["Find an item on all your characters: in their bags, banks and mail, and in your guild vaults."]), true)
+		end, L["Find"], L["Find an item on all your characters: equipped, in their bags, banks and mail, and in your guild vaults."]), true)
 	end
 
 	frame.searchBox = SearchBox(header, frame)

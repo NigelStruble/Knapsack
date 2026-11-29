@@ -404,21 +404,30 @@ function C.DetailedItemLevel(link)
 	return nil
 end
 
--- An item's GUID: every item has its own, which stays with it wherever it
--- goes, so two of the same sword can be told apart. Nil where the client
--- cannot say. create: the ItemLocation constructor to use.
-local function ItemGUID(create, ...)
+-- Asks the client something about the item at a place: ask(location), where
+-- create is the ItemLocation constructor for the place. Nil where the client
+-- cannot say.
+local function AskAt(ask, create, ...)
 	local location = _G.ItemLocation
-	local get = Item and Item.GetItemGUID
-	if not (location and location[create] and get) then
+	if not (ask and location and location[create]) then
 		return nil
 	end
 	local made, where = pcall(location[create], location, ...)
 	if not made or not where then
 		return nil
 	end
-	local ok, guid = pcall(get, where)
-	return ok and C.Clean(guid) or nil
+	local ok, answer = pcall(ask, where)
+	if not ok then
+		return nil
+	end
+	return C.Clean(answer)
+end
+
+-- An item's GUID: every item has its own, which stays with it wherever it
+-- goes, so two of the same sword can be told apart. Nil where the client
+-- cannot say. create: the ItemLocation constructor to use.
+local function ItemGUID(create, ...)
+	return AskAt(Item and Item.GetItemGUID, create, ...)
 end
 
 -- The GUID of the item in a bag slot.
@@ -433,6 +442,28 @@ function C.EquippedItemGUID(slot)
 		return nil
 	end
 	return ItemGUID("CreateFromEquipmentSlot", slot)
+end
+
+-- The gear worn in an equipment slot: its link, quality and count (a stack of
+-- throwing weapons can be more than 1), or nil for an empty slot.
+function C.EquippedItem(slot)
+	local link = C.Clean(GetInventoryItemLink("player", slot))
+	if not link then
+		return nil
+	end
+	local count = C.Clean(GetInventoryItemCount("player", slot))
+	return link, C.Clean(GetInventoryItemQuality("player", slot)), (type(count) == "number" and count > 0) and count or 1
+end
+
+-- Whether the gear worn in an equipment slot is soulbound. Putting on gear
+-- that binds when equipped binds it; gear that never binds stays tradable.
+-- Where the client cannot say, worn gear counts as bound.
+function C.EquippedItemBound(slot)
+	local bound = AskAt(Item and Item.IsBound, "CreateFromEquipmentSlot", slot)
+	if bound == nil then
+		return true
+	end
+	return bound and true or false
 end
 
 -- Whether the item in a bag slot is in one of the game's equipment sets (the

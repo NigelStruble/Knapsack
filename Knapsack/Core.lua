@@ -215,7 +215,7 @@ local function Listen()
 		ns.mail:QueueRefresh()
 	end)
 	-- The Find window shows everything, so any change can change it.
-	for _, what in ipairs({ "bags", "bank", "mail", "guild" }) do
+	for _, what in ipairs({ "bags", "bank", "mail", "guild", "equipped" }) do
 		ns.Listen(what, function()
 			ns.find:QueueRefresh()
 		end)
