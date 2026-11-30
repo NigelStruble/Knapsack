@@ -66,8 +66,8 @@ characters' bags can be looked at from anywhere.
   shift-click fills them up from the other side first: the bank's partial
   stacks from your bags, or your bags' from the bank.
 - **Item level and usability.** Gear shows its item level, and items your
-  character cannot use (gear it cannot wear or wield, recipes it cannot learn,
-  items it is too low level or unskilled for) are red.
+  character cannot use (gear it cannot wear or wield, recipes it cannot learn
+  or knows already, items it is too low level or unskilled for) are red.
 - **Everyone's gold.** Point at your gold in the bags to see every character's
   gold and the total.
 - **The bank from anywhere.** The bank is recorded each time you visit it. At

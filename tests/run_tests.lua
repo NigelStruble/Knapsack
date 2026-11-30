@@ -1922,6 +1922,144 @@ test("items the character cannot use are red", function()
 	NoErrors(client)
 end)
 
+-- Recipes in a priest's bags, by what their tooltips say (see the mock's
+-- ITEM_EXTRA): what each makes is in their tooltips too, with its own red lines.
+local function RecipeBags(state)
+	local items = state.containers[1].items
+	items[2] = { id = 10320 } -- tailoring: the headband it makes asks for level 43
+	items[3] = { id = 8398 } -- leatherworking: the gloves are leather
+	items[4] = { id = 12682 } -- blacksmithing, which Vedek does not have
+	items[5] = { id = 3735 } -- already known
+	items[6] = { id = 9298 } -- the recipe itself asks for level 50
+	items[7] = { id = 18600 } -- a mage's book
+	items[8] = { id = 17414 } -- a priest's book for level 60
+end
+
+local function RecipesRed(bags)
+	return function(itemID)
+		local tile = TileFor(bags, itemID)
+		check(tile, "item %d in the bags", itemID)
+		return tile and tile.record.unusable
+	end
+end
+
+test("recipes are red only for what stops the character learning them", function()
+	local client = Start(function(_, state)
+		state.player.level = 40
+		RecipeBags(state)
+	end)
+	local state = client.state
+	local bags = OpenBags(client)
+	local Red = RecipesRed(bags)
+	check(not Red(10320), "one it can learn, though what it makes is above its level")
+	check(not TileFor(bags, 10320).icon:IsDesaturated(), "in color")
+	check(not Red(8398), "nor for armor it cannot wear")
+	check(Red(12682), "a profession it does not have")
+	check(TileFor(bags, 12682).icon:IsDesaturated(), "colorless")
+	check(Red(3735), "already known")
+	check(Red(9298), "a recipe above its level")
+	check(Red(18600), "another class's book")
+	check(Red(17414), "its own class's book above its level")
+
+	state.player.level = 60
+	Mock.Fire(state, "PLAYER_LEVEL_UP", 60)
+	Mock.Advance(state, 1)
+	Red = RecipesRed(bags)
+	check(not Red(9298), "the recipe at its level")
+	check(not Red(17414), "the book at its level")
+	check(not Red(10320), "still the headband")
+	check(Red(12682), "still blacksmithing")
+	check(Red(18600), "still the mage's book")
+	NoErrors(client)
+end)
+
+test("a recipe whose made item is still loading", function()
+	local client = Start(function(_, state)
+		state.player.level = 40
+		RecipeBags(state)
+		state.retrieving = { [10320] = true, [12682] = true }
+	end)
+	local state, ns = client.state, client.ns
+	local bags = OpenBags(client)
+	local Red = RecipesRed(bags)
+	check(not Red(10320), "one it can learn is not red")
+	check(Red(12682), "one it cannot is")
+	-- How often a recipe's tooltip is read in one redraw.
+	local function Reads(itemID)
+		local before = state.linkReads[itemID] or 0
+		ns.Send("items")
+		Mock.Advance(state, 0.2)
+		return state.linkReads[itemID] - before
+	end
+	check(Reads(10320) > 0, "not kept while it loads: read again on the next redraw")
+	state.retrieving = nil
+	check(Reads(10320) > 0, "read once more when loaded")
+	equal(Reads(10320), 0, "and then kept")
+	Red = RecipesRed(bags)
+	check(not Red(10320), "still not red")
+	check(Red(12682), "still red")
+	NoErrors(client)
+end)
+
+-- A skill-up changes no link, unlike a level-up, so only the game's event can
+-- take a recipe's red away.
+test("a skill-up to a recipe's skill takes its red away", function()
+	local client = Start(function(_, state)
+		state.skills.Tailoring = 199
+		state.containers[1].items[2] = { id = 10320 } -- asks for Tailoring (200)
+	end)
+	local state = client.state
+	local bags = OpenBags(client)
+	check(TileFor(bags, 10320).record.unusable, "red at 199")
+	state.skills.Tailoring = 200
+	Mock.Fire(state, "SKILL_LINES_CHANGED")
+	Mock.Advance(state, 1)
+	check(not TileFor(bags, 10320).record.unusable, "not at 200, with the bags still open")
+	check(not TileFor(bags, 10320).icon:IsDesaturated(), "in color")
+	NoErrors(client)
+end)
+
+test("a spell learned turns the other books for it red", function()
+	local client = Start(function(_, state)
+		state.containers[1].items[2] = { id = 17414 } -- Codex: Prayer of Fortitude II
+	end)
+	local state = client.state
+	local bags = OpenBags(client)
+	check(not TileFor(bags, 17414).record.unusable, "a level 60 priest can learn it")
+	state.spells["Prayer of Fortitude (Rank 2)"] = true
+	Mock.Fire(state, "LEARNED_SPELL_IN_SKILL_LINE", 21564, 1, false) -- the 11.0 engine's name
+	Mock.Advance(state, 1)
+	check(TileFor(bags, 17414).record.unusable, "already known")
+	NoErrors(client)
+end)
+
+test("reaching a recipe's reputation takes its red away", function()
+	local client = Start(function(_, state)
+		state.skills.Tailoring = 300
+		state.containers[1].items[2] = { id = 19203 } -- asks for Argent Dawn - Honored
+		state.containers[1].items[3] = { id = 12682 } -- blacksmithing, which Vedek does not have
+	end)
+	local state, ns = client.state, client.ns
+	local bags = OpenBags(client)
+	check(TileFor(bags, 19203).record.unusable, "red before Honored")
+	local sent = 0
+	ns.Listen("items", function()
+		sent = sent + 1
+	end)
+	local gearReads = state.linkReads[12345]
+	Mock.Fire(state, "UPDATE_FACTION")
+	Mock.Advance(state, 2)
+	equal(sent, 0, "reputation gained, no standing reached: nothing redrawn")
+	state.reputations["Argent Dawn"] = true
+	Mock.Fire(state, "UPDATE_FACTION")
+	Mock.Advance(state, 2)
+	equal(sent, 1, "Honored: redrawn")
+	check(not TileFor(bags, 19203).record.unusable, "no longer red")
+	check(TileFor(bags, 12682).record.unusable, "blacksmithing still is")
+	equal(state.linkReads[12345], gearReads, "only red recipes are read again")
+	NoErrors(client)
+end)
+
 test("stacks of the same item show as one", function()
 	local client = Start(function(_, state)
 		state.containers[1].items[2] = { id = 2589, count = 5 }
@@ -3747,6 +3885,22 @@ test("Classic: charges and unusable items are read from the game's tooltip lines
 	check(TileFor(bags, 13446).record.unusable, "a potion above the character's level: a red line")
 	check(not TileFor(bags, 12345).record.unusable, "not for red durability or disenchant lines")
 	check(env.KnapsackScanTooltip and not env.KnapsackScanTooltip:IsShown(), "read with a hidden tooltip")
+	NoErrors(client)
+end)
+
+test("Classic: recipes are red only for what stops the character learning them", function()
+	local client = StartClassic(function(_, state)
+		state.player.level = 40
+		RecipeBags(state)
+	end)
+	local Red = RecipesRed(OpenBags(client))
+	check(not Red(10320), "one it can learn, though what it makes is above its level")
+	check(not Red(8398), "nor for armor it cannot wear")
+	check(Red(12682), "a profession it does not have")
+	check(Red(3735), "already known")
+	check(Red(9298), "a recipe above its level")
+	check(Red(18600), "another class's book")
+	check(Red(17414), "its own class's book above its level")
 	NoErrors(client)
 end)
 

@@ -53,6 +53,14 @@ Mock.ITEMS = {
 	[5396] = { "Key to Searing Gorge", 1, 13, 0, 0, 134237 },
 	[5523] = { "Small Barnacled Clam", 1, 15, 0, 0, 132594 },
 	[5503] = { "Clam Meat", 1, 7, 8, 4, 133970 },
+	[10320] = { "Pattern: Red Mageweave Headband", 2, 9, 2, 1750, 134942 },
+	[8398] = { "Pattern: Tough Scorpid Gloves", 2, 9, 1, 1000, 134942 },
+	[12682] = { "Plans: Thorium Armor", 2, 9, 4, 1000, 134939 },
+	[3735] = { "Recipe: Hot Lion Chops", 1, 9, 5, 450, 134939 },
+	[9298] = { "Recipe: Elixir of Giants", 2, 9, 6, 1000, 134939 },
+	[18600] = { "Tome of Arcane Brilliance", 3, 9, 0, 0, 133739 },
+	[17414] = { "Codex: Prayer of Fortitude II", 3, 9, 0, 14750, 133741 },
+	[19203] = { "Pattern: Argent Boots", 3, 9, 2, 1500, 134942 },
 }
 
 -- What the tuples above leave out: maxStack (default 20), level (item level,
@@ -72,6 +80,38 @@ Mock.ITEM_EXTRA = {
 	[16060] = { maxStack = 1, level = 1 },
 	[2512] = { maxStack = 200, family = 1 }, -- arrows: a quiver takes them
 	[5396] = { maxStack = 1, family = 256 }, -- a key: the keyring takes it
+	-- Recipes and books: what using one does (use), its own lines (own) and the
+	-- lines of the item it makes (made), for the character in state.skills,
+	-- state.reputations and state.spells. A line is { text }, red with
+	-- red = true; { level = N }, red below level N (coded: with a color code in
+	-- its text); { skill = name, rank = N }, red below that skill; { rep = name,
+	-- standing = s }, red until state.reputations[name]; { known = spell },
+	-- "Already known" once state.spells[spell]; { text, quality = n } for an
+	-- item's name; right and rightRed fill its right side. minLevel: the level
+	-- the recipe itself asks for. See TooltipData for where each client puts
+	-- them.
+	[10320] = { maxStack = 1, use = "Teaches you how to sew a Red Mageweave Headband.",
+		own = { { skill = "Tailoring", rank = 200 } },
+		made = { { "Red Mageweave Headband", quality = 2 }, { "Head", right = "Cloth" }, { level = 43 } } },
+	[8398] = { maxStack = 1, use = "Teaches you how to make Tough Scorpid Gloves.",
+		own = { { skill = "Leatherworking", rank = 225 } },
+		made = { { "Tough Scorpid Gloves", quality = 2 }, { "Hands", right = "Leather", rightRed = true }, { level = 45, coded = true } } },
+	[12682] = { maxStack = 1, use = "Teaches you how to make Thorium Armor.",
+		own = { { skill = "Blacksmithing", rank = 250 } },
+		made = { { "Thorium Armor", quality = 2 }, { "Chest", right = "Plate", rightRed = true }, { level = 50 } } },
+	[3735] = { maxStack = 1, use = "Teaches you how to cook up some Hot Lion Chops.",
+		own = { { skill = "Cooking", rank = 125 }, { "Already known", red = true } },
+		made = { { "Hot Lion Chops", quality = 1 }, { level = 15 } } },
+	[9298] = { maxStack = 1, minLevel = 50, use = "Teaches you how to make an Elixir of Giants.",
+		own = { { skill = "Alchemy", rank = 245 }, { level = 50 } },
+		made = { { "Elixir of Giants", quality = 1 }, { level = 48 } } },
+	[18600] = { maxStack = 1, minLevel = 56, use = "Teaches Arcane Brilliance.",
+		own = { { "Classes: Mage", red = true }, { level = 56 } } },
+	[17414] = { maxStack = 1, minLevel = 60, use = "Teaches Prayer of Fortitude (Rank 2).",
+		own = { { "Classes: Priest" }, { level = 60 }, { known = "Prayer of Fortitude (Rank 2)" } } },
+	[19203] = { maxStack = 1, use = "Teaches you how to sew Argent Boots.",
+		own = { { skill = "Tailoring", rank = 290 }, { rep = "Argent Dawn", standing = "Honored" } },
+		made = { { "Argent Boots", quality = 3 }, { "Feet", right = "Cloth" }, { level = 58 } } },
 }
 
 function Mock.Extra(itemID)
@@ -814,7 +854,7 @@ local KNOWN_EVENTS = {
 	"PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "MAIL_SHOW", "MAIL_CLOSED", "TRADE_SHOW", "TRADE_CLOSED",
 	"AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED", "UI_SCALE_CHANGED",
 	"DISPLAY_SIZE_CHANGED", "UNIT_SPELLCAST_SUCCEEDED", "MAIL_INBOX_UPDATE", "MAIL_SEND_SUCCESS", "MAIL_FAILED",
-	"PLAYER_EQUIPMENT_CHANGED", "MERCHANT_SHOW", "MERCHANT_CLOSED",
+	"PLAYER_EQUIPMENT_CHANGED", "MERCHANT_SHOW", "MERCHANT_CLOSED", "UPDATE_FACTION", "LEARNED_SPELL_IN_SKILL_LINE",
 }
 
 -- Events only one kind of client has.
@@ -866,6 +906,7 @@ function Mock.New(options)
 		guildLoaded = {},
 		guildQueries = {},
 		requested = {},
+		linkReads = {}, -- [itemID] = how often a link's tooltip was read
 		unloaded = {},
 		closedBank = 0,
 		used = {},
@@ -873,6 +914,10 @@ function Mock.New(options)
 		blizzard = {},
 		money = 123456,
 		player = { name = "Vedek", realm = "Doomhowl", guid = "Player-4618-0000ABCD", class = "PRIEST", level = 60, spec = 1487, faction = "Alliance" },
+		-- What recipes ask for: profession skills, standings reached, spells known.
+		skills = { Tailoring = 250, Leatherworking = 230, Cooking = 300, Alchemy = 250 },
+		reputations = {},
+		spells = {},
 	}
 	-- The links the client gives out: for the character as it is now.
 	function state.Link(itemID, crafter)
@@ -954,6 +999,12 @@ function Mock.New(options)
 	env.ITEM_SPELL_CHARGES_NONE = "No charges"
 	env.DURABILITY_TEMPLATE = "Durability %d / %d"
 	env.ITEM_DISENCHANT_NOT_DISENCHANTABLE = "Cannot be disenchanted"
+	env.ITEM_MIN_LEVEL = "Requires Level %d"
+	env.ITEM_LEVEL_RANGE = "Requires level %d to %d"
+	env.ITEM_CLASSES_ALLOWED = "Classes: %s"
+	env.ITEM_RACES_ALLOWED = "Races: %s"
+	env.ITEM_SPELL_KNOWN = "Already known"
+	env.RETRIEVING_ITEM_INFO = "Retrieving item information"
 	env.InCombatLockdown = function()
 		return state.combat
 	end
@@ -1401,7 +1452,7 @@ function Mock.New(options)
 				return nil
 			end
 			local extra = Mock.Extra(id)
-			return data[1], state.Link(id), data[2], extra.level or 10, 1, "Type", "SubType", extra.maxStack or 20,
+			return data[1], state.Link(id), data[2], extra.level or 10, extra.minLevel or 1, "Type", "SubType", extra.maxStack or 20,
 				data[7] or "", data[6], data[5], data[3], data[4], extra.bind or 0
 		end,
 		GetItemFamily = function(item)
@@ -1418,8 +1469,14 @@ function Mock.New(options)
 				return "Use", 1000 + id
 			end
 		end,
+		-- As the game answered on Forever: no to recipes, even ones the
+		-- character can learn.
 		IsUsableItem = function(item)
 			local id = ItemID(item)
+			local data = id and Mock.ITEMS[id]
+			if data and data[3] == 9 then
+				return false, false
+			end
 			return not (id and Mock.Extra(id).unusable), false
 		end,
 		RequestLoadItemDataByID = function(id)
@@ -1491,6 +1548,61 @@ function Mock.New(options)
 	-- form the game keeps the text before drawing it (a color code, and
 	-- |4Charge:Charges; for the word); a link's leaves them out.
 	local WHITE, RED = { r = 1, g = 1, b = 1 }, { r = 1, g = 0.125, b = 0.125 }
+	local GREEN = { r = 0.12, g = 1, b = 0 }
+	-- A line of a recipe's tooltip (see Mock.ITEM_EXTRA), or nil for none.
+	local function RecipeLine(spec)
+		if spec.skill then
+			local red = (state.skills[spec.skill] or 0) < spec.rank
+			return { leftText = format("Requires %s (%d)", spec.skill, spec.rank), leftColor = red and RED or WHITE }
+		elseif spec.rep then
+			local red = not state.reputations[spec.rep]
+			return { leftText = format("Requires %s - %s", spec.rep, spec.standing), leftColor = red and RED or WHITE }
+		elseif spec.known then
+			return state.spells[spec.known] and { leftText = "Already known", leftColor = RED } or nil
+		end
+		if spec.level then
+			local red = state.player.level < spec.level
+			local text = "Requires Level " .. spec.level
+			if spec.coded then
+				text = "|cffff2020" .. text .. "|r" -- as tooltip data can hold it
+			end
+			return { leftText = text, leftColor = red and RED or WHITE }
+		end
+		local q = spec.quality and QUALITY_COLORS[spec.quality]
+		local line = { leftText = spec[1], leftColor = spec.red and RED or (q and { r = q[1], g = q[2], b = q[3] }) or WHITE }
+		if spec.right then
+			line.rightText, line.rightColor = spec.right, spec.rightRed and RED or WHITE
+		end
+		return line
+	end
+	-- A recipe's own lines and its "Use:" line, and the lines of the item it
+	-- makes. Clients put those in different places: Classic after the recipe's
+	-- lines, the Retail engine before them. While the client loads the made
+	-- item (state.retrieving[recipe]), a red "Retrieving item information"
+	-- stands in for it.
+	local function RecipeLines(lines, id, extra)
+		local own, made = {}, {}
+		for _, spec in ipairs(extra.own or {}) do
+			own[#own + 1] = RecipeLine(spec) -- nil adds nothing
+		end
+		own[#own + 1] = { leftText = "Use: " .. extra.use, leftColor = GREEN }
+		if extra.made and state.retrieving and state.retrieving[id] then
+			made[1] = { leftText = "Retrieving item information", leftColor = RED }
+		else
+			for _, spec in ipairs(extra.made or {}) do
+				made[#made + 1] = RecipeLine(spec)
+			end
+		end
+		local first, second = made, own
+		if classic then
+			first, second = own, made
+		end
+		for _, part in ipairs({ first, second }) do
+			for _, line in ipairs(part) do
+				lines[#lines + 1] = line
+			end
+		end
+	end
 	local function TooltipData(id, item)
 		local data = id and Mock.ITEMS[id]
 		if not data then
@@ -1513,6 +1625,9 @@ function Mock.New(options)
 			lines[#lines + 1] = { leftText = "Durability 0 / 45", leftColor = RED }
 			lines[#lines + 1] = { leftText = "Cannot be disenchanted", leftColor = RED }
 		end
+		if extra.use then
+			RecipeLines(lines, id, extra)
+		end
 		return { type = 0, id = id, lines = lines }
 	end
 	-- Classic clients have no tooltip data: their tooltips draw these lines.
@@ -1521,7 +1636,11 @@ function Mock.New(options)
 		env.C_TooltipInfo = {
 			GetHyperlink = function(link)
 				state.tooltipReads = (state.tooltipReads or 0) + 1
-				return TooltipData(ItemID(link))
+				local id = ItemID(link)
+				if id then
+					state.linkReads[id] = (state.linkReads[id] or 0) + 1
+				end
+				return TooltipData(id)
 			end,
 			GetBagItem = function(bag, slot)
 				state.tooltipReads = (state.tooltipReads or 0) + 1

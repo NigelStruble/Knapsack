@@ -11,10 +11,11 @@ local Items = {}
 ns.Items = Items
 
 local _G = _G
-local ipairs, type, lower = ipairs, type, string.lower
+local ipairs, pairs, type, lower = ipairs, pairs, type, string.lower
 
 local ItemClass = (_G.Enum and _G.Enum.ItemClass) or {}
 local WEAPON, ARMOR, RECIPE = ItemClass.Weapon or 2, ItemClass.Armor or 4, ItemClass.Recipe or 9
+local BOOK = ((_G.Enum and _G.Enum.ItemRecipeSubclass) or {}).Book or 0 -- a class's spells, such as a Codex
 
 -- Equipment slots that are not worn gear, and worn gear without an item level
 -- worth showing.
@@ -25,7 +26,7 @@ local cache = {} -- [link] = info
 local waiting = {} -- [itemID] = true while a load is requested
 
 local function Complete(info, link)
-	local name, _, quality, itemLevel, _, _, _, maxStack, _, _, sellPrice, _, _, bindType = C.ItemInfo(link)
+	local name, _, quality, itemLevel, minLevel, _, _, maxStack, _, _, sellPrice, _, _, bindType = C.ItemInfo(link)
 	if not name then
 		return false
 	end
@@ -33,6 +34,7 @@ local function Complete(info, link)
 	info.lowerName = lower(name)
 	info.quality = quality
 	info.itemLevel = C.DetailedItemLevel(link) or itemLevel
+	info.minLevel = minLevel -- the level the item itself asks for
 	info.maxStack = maxStack
 	info.sellPrice = sellPrice or 0
 	info.bindType = bindType -- Enum.ItemBind: 1 on pickup, 2 on equip, 3 on use, 4 quest
@@ -116,6 +118,23 @@ for _, key in ipairs({ "ITEM_SCRAPABLE_NOT", "ITEM_DISENCHANT_NOT_DISENCHANTABLE
 end
 local DURABILITY = C.FormatPatterns(_G.DURABILITY_TEMPLATE) -- red when broken, still wearable
 
+-- A recipe's tooltip also shows the item it makes, colored for the character
+-- too: a level it has not reached, armor it cannot wear. None of that stops it
+-- learning the recipe. The recipe's own lines are red for what does: a
+-- profession, skill, specialization or reputation it lacks, or "Already
+-- known". So for a recipe, level, class and race lines are left out, and so is
+-- the right side, where armor and weapon types go; the recipe's own level is
+-- in its item info. Clients put the made item's lines in different places, so
+-- where a line is says nothing. (The game's IsUsableItem says no to recipes
+-- the character can learn, so it is no help.)
+local MADE_ITEM = {}
+for _, key in ipairs({ "ITEM_MIN_LEVEL", "ITEM_LEVEL_RANGE", "ITEM_LEVEL_RANGE_CURRENT", "ITEM_CLASSES_ALLOWED", "ITEM_RACES_ALLOWED" }) do
+	for _, pattern in ipairs(C.FormatPatterns(_G[key])) do
+		MADE_ITEM[#MADE_ITEM + 1] = pattern
+	end
+end
+local RETRIEVING = _G.RETRIEVING_ITEM_INFO -- red, in place of a made item still loading
+
 local function IsRed(color)
 	if type(color) ~= "table" then
 		return false
@@ -124,13 +143,20 @@ local function IsRed(color)
 	return (r and g and b and r > 0.9 and g < 0.2 and b < 0.2) and true or false
 end
 
+-- A line's text as the tooltip draws it, or nil.
+local function LineText(text)
+	text = C.Clean(text)
+	return type(text) == "string" and C.PlainText(text) or nil
+end
+
+local function Harmless(text)
+	return text and (IGNORED[text] or C.MatchesAny(text, DURABILITY))
+end
+
 local function HasRedLine(lines)
 	for _, line in ipairs(lines) do
-		if IsRed(line.leftColor) then
-			local text = C.Clean(line.leftText)
-			if not (text and (IGNORED[text] or C.MatchesAny(text, DURABILITY))) then
-				return true
-			end
+		if IsRed(line.leftColor) and not Harmless(LineText(line.leftText)) then
+			return true
 		end
 		if IsRed(line.rightColor) then
 			return true
@@ -139,7 +165,23 @@ local function HasRedLine(lines)
 	return false
 end
 
+-- For a recipe: whether one of its own lines is red, and whether the item it
+-- makes is still loading.
+local function RecipeRedLine(lines)
+	local red, loading = false, false
+	for _, line in ipairs(lines) do
+		local text = LineText(line.leftText)
+		if text and text == RETRIEVING then
+			loading = true
+		elseif IsRed(line.leftColor) and not Harmless(text) and not (text and C.MatchesAny(text, MADE_ITEM)) then
+			red = true
+		end
+	end
+	return red, loading
+end
+
 local unusable = {} -- [link] = true or false, for the logged-in character
+local redRecipes = {} -- [link] = info, for the recipes in unusable that are red
 
 -- True when the logged-in character cannot use the item: gear it cannot wear
 -- or wield, recipes it cannot learn, and items it lacks the level or skill to
@@ -153,15 +195,21 @@ function Items.Unusable(link, info)
 		return nil
 	end
 	local result = false
-	if info.classID == RECIPE then
-		-- A recipe's tooltip shows what it makes, red lines included, so ask
-		-- the game directly.
-		local usable = C.IsUsableItem(link)
-		if usable == nil then
+	if info.classID == RECIPE and info.subClassID ~= BOOK then
+		local lines = C.LinkTooltip(link)
+		if not lines then
 			return nil
 		end
-		result = not usable
-	elseif info.isGear or C.ItemSpell(link) then
+		local red, loading = RecipeRedLine(lines)
+		result = red or (info.minLevel or 0) > (C.Clean(_G.UnitLevel("player")) or 0)
+		if loading then
+			return result -- not kept, so the next redraw reads it again
+		end
+		if result then
+			redRecipes[link] = info
+		end
+	elseif info.isGear or info.classID == RECIPE or C.ItemSpell(link) then
+		-- Books too: a book makes nothing, so all of its red lines count.
 		local lines = C.LinkTooltip(link)
 		if not lines then
 			return nil
@@ -172,14 +220,40 @@ function Items.Unusable(link, info)
 	return result
 end
 
--- Levels, skills and recipes change what can be used.
+-- Levels, skills (a profession's skill-up too) and spells (a specialization
+-- such as Armorsmith, a recipe learned) change what can be used. The 11.0
+-- engine renamed the event for a spell learned to LEARNED_SPELL_IN_SKILL_LINE,
+-- which Forever has; a client without one of these events never sends it.
 local function Relearn()
 	_G.wipe(unusable)
+	_G.wipe(redRecipes)
 	ns.Send("items")
 end
-for _, event in ipairs({ "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED", "LEARNED_SPELL_IN_TAB" }) do
+for _, event in ipairs({ "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED", "LEARNED_SPELL_IN_TAB",
+	"LEARNED_SPELL_IN_SKILL_LINE" }) do
 	C.On(event, C.Debounce(0.5, Relearn))
 end
+
+-- Reaching a standing can make a recipe learnable. Reputation changes all the
+-- time (with each kill for a faction), so only the red recipes are read again,
+-- and windows redraw only when one of them is no longer red.
+local function RecheckRecipes()
+	local list = {}
+	for link, info in pairs(redRecipes) do
+		list[#list + 1] = { link = link, info = info }
+	end
+	local changed = false
+	for _, recipe in ipairs(list) do
+		unusable[recipe.link], redRecipes[recipe.link] = nil, nil
+		if Items.Unusable(recipe.link, recipe.info) ~= true then
+			changed = true
+		end
+	end
+	if changed then
+		ns.Send("items")
+	end
+end
+C.On("UPDATE_FACTION", C.Debounce(1, RecheckRecipes))
 
 --------------------------------------------------------------------------------
 -- Items with charges

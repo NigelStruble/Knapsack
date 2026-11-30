@@ -489,18 +489,6 @@ function C.ItemSpell(item)
 	return nil
 end
 
--- Whether the character can use the item, or nil when the client cannot say.
-function C.IsUsableItem(item)
-	local get = (Item and Item.IsUsableItem) or _G.IsUsableItem
-	if get then
-		local ok, usable = pcall(get, item)
-		if ok then
-			return C.Clean(usable) and true or false
-		end
-	end
-	return nil
-end
-
 -- The lines of an item's tooltip, without showing it: { leftText, leftColor,
 -- rightText, rightColor } each, or nil when there are none. The Retail engine
 -- has them as data (C_TooltipInfo.GetBagItem and so on); clients without

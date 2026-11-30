@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Recipes you can learn are no longer red.** Knapsack asked the game whether a recipe could be used, and the game said no to recipes your character could learn. Now the recipe's tooltip decides, as for gear, and only the recipe's own red lines count: a profession, skill, specialization or reputation your character lacks, or "Already known". The item a recipe makes is in its tooltip too, and its level or armor type no longer makes the recipe red. Class books, such as a Codex, are red when they are for another class or a higher level. The red follows along while the bags are open: a skill-up, a reputation standing reached or a specialization learned takes it away from the recipes that asked for it, and a spell learned turns the other books for it red.
+
 ## 1.2.0
 
 - **Find shows what your characters have on.** Each character's equipped gear is a place of its own in Find, before their bags. For the character you are playing it is what you have on right now; your other characters' gear shows once you have logged in with them. Gear you have on counts as worn, and as soulbound if it binds.
