@@ -1852,11 +1852,24 @@ function Mock.New(options)
 		state.cursor = nil
 		state.held = nil -- a held item goes back where it came from
 	end
+	-- The mouse: where it is on the screen, and the button held down.
+	env.GetCursorPosition = function()
+		return state.mouseX or 0, state.mouseY or 0
+	end
+	env.IsMouseButtonDown = function(button)
+		return state.mouseDown ~= nil and (button == nil or button == state.mouseDown)
+	end
 	env.IsModifiedClick = function()
 		return state.modified or false
 	end
 	env.IsShiftKeyDown = function()
 		return state.shift or false
+	end
+	env.IsAltKeyDown = function()
+		return state.alt or false
+	end
+	env.IsControlKeyDown = function()
+		return state.control or false
 	end
 	env.HandleModifiedItemClick = function(link)
 		state.linked = link

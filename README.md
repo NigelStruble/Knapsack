@@ -7,9 +7,14 @@ characters' bags can be looked at from anywhere.
 
 ## Features
 
-- **Categories.** Equipment Sets, Equipment, Consumables, Reagents, Trade
-  Goods, Recipes, Quest Items, Ammo, Bags, Keys, Miscellaneous and Junk. You
-  can hide, rename and reorder them, and make your own.
+- **Categories.** Pinned, Equipment Sets, Equipment, Consumables, Reagents,
+  Trade Goods, Recipes, Quest Items, Ammo, Bags, Keys, Miscellaneous and Junk.
+  You can hide, rename and reorder them, and make your own.
+- **Pinned items.** Alt+right-click an item, such as your Hearthstone, to pin
+  it: pinned items go in Pinned, first in the bags unless you move it, in the
+  order you pinned them, so each is always in the same place. A pinned item
+  you have none of keeps its place, faded, so the others never move. Each
+  character pins its own.
 - **Junk.** Every Poor (grey) item goes into Junk, whatever kind of item it is.
   Junk is sorted by what the whole stack sells for, cheapest first, so the
   first junk item is always the one to throw away. Each junk item shows its
@@ -163,14 +168,25 @@ opens its windows to look at them.
   way at the bank. Turn it off with **Keep items in place while a window is
   open** in the
   options.
-- **Category titles:** drop an item on a title to keep that item in that
-  category from now on. Middle-click the item to put it back where it would go
-  on its own. Right-click a title to hide it or move it, and:
+- **Category titles:** drag a title onto another category to move the
+  category there: it takes that one's place. Let go over New and it goes
+  first, over the free space and it goes last. Drop an item on a title to keep
+  that item in that category from now on, and middle-click the item to put it
+  back where it would go on its own. Right-click a title to hide it, or to
+  move it one place up or down among the categories the window shows, and:
   - at the bank, **Put all in the bank** (in the bags) or **Take all out of
     the bank** (in the bank) moves every item of that category;
   - at a mailbox, **Mail all to** sends every item of that category that can
     be mailed to one of your characters, twelve to a mail, after asking.
   These moves stop if you enter combat or pick something up.
+- **Pinned:** Alt+right-click an item to pin it, or drop it on the Pinned
+  title; Alt+right-click or middle-click it to unpin it. The game does nothing
+  on an Alt+right-click, so the item is not used, sold or banked. Pinned
+  items keep the order you pinned them in, whatever the sort order, and stay
+  pinned when they are new. A pinned item you have none of shows faded with
+  0, holding its place; point at it to see what it is. Pins only change the
+  bags: in the bank and the mail, pinned items are in their usual categories.
+  Your other characters' bags show their own pins.
 - **New:** items you just got sit at the top until you close the bags, even
   after you have looked at them.
 - **Bottom:** the bag slots button, used and total slots (quivers, soul bags,
@@ -310,6 +326,10 @@ options.
   or forget them all. For a group of Bind on Equip items you can still
   sell, make a category and set only its Binding to "Bind on Equip, not bound
   yet"; for gear to get rid of, set only its Worn to "Gear you have not worn".
+  Pinned's box shows the items the character playing has pinned, in their
+  order: add one with the **+**, right-click one to unpin it, or unpin them
+  all. Move Pinned up or down here, or drag its title in the bags, to put
+  your pinned items anywhere in the bags.
 - **Characters:** forget characters and guild vaults you no longer play. On
   Forever, **Show surnames** shows your characters' first and last names
   everywhere; characters that share a first name always show both.

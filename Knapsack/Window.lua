@@ -237,30 +237,93 @@ local function ShowPrices(section)
 	section.money = Worth(section.records)
 end
 
+-- A pinned item that is not there: its icon, faded, keeps its place in
+-- Pinned (see Tiles.Set), so the pins after it never move.
+local function Placeholder(itemID, own)
+	local link = "item:" .. itemID
+	local info = Items.Get(link, itemID)
+	return {
+		placeholder = true,
+		itemID = itemID,
+		link = link,
+		info = info,
+		quality = info.quality,
+		count = 0,
+		live = own, -- the logged-in character's: it can unpin it
+		mergeKey = "pin:" .. itemID, -- what it is, for keeping places
+		category = Categories.PINNED,
+		unusable = false,
+	}
+end
+
+local function ByPosition(a, b)
+	return (a.position or 0) < (b.position or 0)
+end
+
+-- The records of Pinned: each pin in the order pinned, its stacks in bag
+-- order, or its placeholder.
+local function PinnedRecords(list, pins, own)
+	local byPin = {}
+	for _, rec in ipairs(list or {}) do
+		local group = byPin[rec.itemID]
+		if not group then
+			group = {}
+			byPin[rec.itemID] = group
+		end
+		group[#group + 1] = rec
+	end
+	local records, seen = {}, {}
+	for _, itemID in ipairs(pins) do
+		if not seen[itemID] then
+			seen[itemID] = true
+			local group = byPin[itemID]
+			if group then
+				sort(group, ByPosition)
+				for _, rec in ipairs(group) do
+					records[#records + 1] = rec
+				end
+			else
+				records[#records + 1] = Placeholder(itemID, own)
+			end
+		end
+	end
+	return records
+end
+
 -- One section per category that has items, in the category list's order.
 -- opts.merge: merge stacks; opts.own: the logged-in character's items, so
 -- items it cannot use can be marked; opts.sortMode: one order for every
 -- category, junk included; opts.newFirst: new items (rec.isNew) in a New
--- section before the rest. Junk shows its vendor values; while sorting by
--- price, everything shows its price.
+-- section before the rest; opts.pins: the item IDs the character pinned (the
+-- bags only), which go in Pinned unless it is hidden. Junk shows its vendor
+-- values; while sorting by price, everything shows its price.
 local function CategorySections(records, opts)
 	opts = opts or {}
 	Prepare(records)
 	if opts.merge then
 		records = Merge(records)
 	end
+	local pins = opts.pins
+	if pins and (#pins == 0 or Categories.IsHidden(Categories.PINNED)) then
+		pins = nil
+	end
+	local isPinned = {}
+	for _, itemID in ipairs(pins or {}) do
+		isPinned[itemID] = true
+	end
 	local tint = opts.own and DB.settings.unusableTint
 	for _, rec in ipairs(records) do
 		rec.unusable = tint and Items.Unusable(rec.link, rec.info) or false
 		-- New items too: a category's moves take its items wherever they show.
-		rec.category = Categories.Classify(rec, rec.info)
+		rec.category = isPinned[rec.itemID] and Categories.PINNED or Categories.Classify(rec, rec.info)
 	end
 	local new
 	if opts.newFirst then
 		local rest = {}
 		new = {}
 		for _, rec in ipairs(records) do
-			local list = rec.isNew and new or rest
+			-- A pinned item stays in its place, new or not.
+			local list = (rec.isNew and rec.category ~= Categories.PINNED) and new or rest
 			list[#list + 1] = rec
 		end
 		records = rest
@@ -280,7 +343,11 @@ local function CategorySections(records, opts)
 	local sections = {}
 	for _, entry in ipairs(Categories.List()) do
 		local list = groups[entry.key]
-		if list then
+		if entry.key == Categories.PINNED then
+			if pins then
+				sections[#sections + 1] = { key = entry.key, title = entry.name, records = PinnedRecords(list, pins, opts.own), category = true }
+			end
+		elseif list then
 			local section = { key = entry.key, title = entry.name, records = list, category = true }
 			local order = mode
 			if entry.key == "junk" then
@@ -453,11 +520,13 @@ function prototype:KeepPlaces(model)
 		end
 		result[#result + 1] = free
 		-- What came in: into a gap in its own section, else into one in Just
-		-- added, else after the rest of Just added.
+		-- added, else after the rest of Just added. A pin's placeholder only
+		-- goes in the gap its item left, and waits for the next fresh layout
+		-- if there is none.
 		for _, rec in ipairs(fresh) do
 			if not used[rec] then
 				local own = byKey[home[rec]]
-				if not (own and Fill(own.records, rec)) then
+				if not (own and Fill(own.records, rec)) and not rec.placeholder then
 					arrived = arrived or { key = ARRIVED, title = L["Just added"], records = {} }
 					if not Fill(arrived.records, rec) then
 						arrived.records[#arrived.records + 1] = rec
@@ -540,7 +609,12 @@ function prototype:BagsModel()
 	if live then
 		self:MarkNew(records)
 	end
-	local sections = CategorySections(records, { merge = Merging(live), own = live, newFirst = live and DB.settings.newFirst })
+	local sections = CategorySections(records, {
+		merge = Merging(live),
+		own = live,
+		newFirst = live and DB.settings.newFirst,
+		pins = Categories.Pins(key), -- that character's own
+	})
 	local used, total, free = Scanner.Space(containers)
 	sections[#sections + 1] = FreeSection(free, live)
 	local footer = format(L["%d/%d slots"], used, total)
@@ -782,9 +856,15 @@ local function Title_OnEnter(self)
 	end
 	GameTooltip:SetOwner(self, "ANCHOR_TOP")
 	GameTooltip:SetText(section.title, 1, 1, 1)
-	GameTooltip:AddLine(L["Drop an item here to keep that item in this category."], 0.8, 0.8, 0.8, true)
-	GameTooltip:AddLine(L["Middle-click an item to put it back where it belongs."], 0.8, 0.8, 0.8, true)
-	GameTooltip:AddLine(L["Right-click for more: at the bank or a mailbox, to move the whole category."], 0.6, 0.6, 0.6, true)
+	if section.key == Categories.PINNED then
+		GameTooltip:AddLine(L["Pinned items keep their places, in the order you pinned them. Each character pins its own."], 0.8, 0.8, 0.8, true)
+		GameTooltip:AddLine(L["Alt+right-click an item, or drop it here, to pin it. Middle-click or Alt+right-click a pinned item to unpin it."], 0.8, 0.8, 0.8, true)
+	else
+		GameTooltip:AddLine(L["Drop an item here to keep that item in this category."], 0.8, 0.8, 0.8, true)
+		GameTooltip:AddLine(L["Middle-click an item to put it back where it belongs."], 0.8, 0.8, 0.8, true)
+	end
+	GameTooltip:AddLine(L["Drag this title onto another category to move this one there."], 0.6, 0.6, 0.6, true)
+	GameTooltip:AddLine(L["Right-click for more: at the bank or a mailbox, to move all its items."], 0.6, 0.6, 0.6, true)
 	GameTooltip:Show()
 end
 
@@ -804,6 +884,23 @@ local function Title_TakeItem(self)
 		return true
 	end
 	return false
+end
+
+-- The categories the window shows just before and just after one. Moving a
+-- category passes over the ones it does not show (nothing in them, or
+-- hidden), so that every move can be seen.
+local function ShownNeighbours(window, key)
+	local shown = {}
+	for _, section in ipairs(window and window.sections or {}) do
+		if section.category then
+			shown[#shown + 1] = section.key
+		end
+	end
+	for i, k in ipairs(shown) do
+		if k == key then
+			return shown[i - 1], shown[i + 1]
+		end
+	end
 end
 
 local function Title_OnClick(self, button)
@@ -827,16 +924,197 @@ local function Title_OnClick(self, button)
 				Categories.SetHidden(key, true)
 			end)
 		end
-		root:CreateButton(L["Move up"], function()
-			Categories.Move(key, -1)
-		end)
-		root:CreateButton(L["Move down"], function()
-			Categories.Move(key, 1)
-		end)
+		local before, after = ShownNeighbours(window, key)
+		if before then
+			root:CreateButton(L["Move up"], function()
+				Categories.MoveTo(key, before)
+			end)
+		end
+		if after then
+			root:CreateButton(L["Move down"], function()
+				Categories.MoveTo(key, after)
+			end)
+		end
 		root:CreateButton(L["Category settings..."], function()
 			ns.Options.Open("categories", key)
 		end)
 	end)
+end
+
+--------------------------------------------------------------------------------
+-- Dragging a title moves its category
+--------------------------------------------------------------------------------
+
+-- Drag a category's title and let go over another category: it takes that
+-- category's place. While dragging, its name follows the mouse and the
+-- category whose place it would take is outlined. Over New it goes first,
+-- over the free space or Just added last; let go anywhere else and nothing
+-- moves.
+-- This is not the game's own dragging: letting go of that over one of
+-- Blizzard's item buttons hands the button the drop, and an item button takes
+-- a drop as a click, which picks its item up. Instead the mouse is followed
+-- from the press on the title until its button comes up.
+
+local DRAG_DISTANCE = 6 -- how far the mouse goes before a press is a drag
+local drag -- { window, key, x, y, moving }
+local dragFrame -- follows the mouse, with the category's name
+local dropBox -- outlines the category whose place it would take
+
+-- The mouse in a window's content, from its top-left corner, downward.
+local function MouseInContent(window)
+	local content = window.content
+	local left, top = content:GetLeft(), content:GetTop()
+	if not (left and top) then
+		return nil
+	end
+	local x, y = GetCursorPosition()
+	local scale = content:GetEffectiveScale()
+	return x / scale - left, top - y / scale
+end
+
+-- The section under the mouse, the space after it in its row and below it
+-- down to the next row included. Nil away from the items.
+function prototype:SectionAtMouse()
+	if not self.scroll:IsMouseOver() then
+		return nil
+	end
+	local x, y = MouseInContent(self)
+	if not x then
+		return nil
+	end
+	local found
+	for _, section in ipairs(self.sections or {}) do
+		local area = section.area
+		if area then
+			if area.top > y then
+				break -- the rows after the mouse
+			end
+			if not found or area.top > found.area.top or area.left <= x then
+				found = section -- the first in its row, or one starting left of the mouse
+			end
+		end
+	end
+	return found
+end
+
+-- The category a dragged one would take the place of: the one under the
+-- mouse; over New, the first; over what comes after the categories (the free
+-- space, Just added), the last.
+function prototype:DropTarget()
+	local over = self:SectionAtMouse()
+	if not over or over.category then
+		return over
+	end
+	local first, last, beforeAll
+	for _, section in ipairs(self.sections) do
+		if section == over and not first then
+			beforeAll = true
+		end
+		if section.category then
+			first = first or section
+			last = section
+		end
+	end
+	if beforeAll then
+		return first
+	end
+	return last
+end
+
+local function EndDrag(drop)
+	local ending = drag
+	drag = nil
+	dragFrame:Hide()
+	dropBox:Hide()
+	if drop and ending and ending.moving then
+		local target = ending.window:DropTarget()
+		if target and target.key ~= ending.key then
+			Categories.MoveTo(ending.key, target.key)
+		end
+	end
+end
+
+local function Drag_OnUpdate()
+	local current = drag
+	if not current or not current.window:IsVisible() then
+		EndDrag(false)
+		return
+	end
+	if not IsMouseButtonDown("LeftButton") then
+		EndDrag(true)
+		return
+	end
+	local x, y = GetCursorPosition()
+	if not current.moving then
+		local dx, dy = x - current.x, y - current.y
+		if dx * dx + dy * dy < DRAG_DISTANCE * DRAG_DISTANCE then
+			return
+		end
+		current.moving = true
+		dragFrame:SetAlpha(1)
+	end
+	local scale = UIParent:GetEffectiveScale()
+	dragFrame:ClearAllPoints()
+	dragFrame:SetPoint("LEFT", UIParent, "BOTTOMLEFT", x / scale + 16, y / scale)
+	GameTooltip:Hide() -- items' tooltips, as the mouse passes over them
+	local window = current.window
+	local target = window:DropTarget()
+	if target and target.key ~= current.key then
+		local area = target.area
+		dropBox:ClearAllPoints()
+		dropBox:SetPoint("TOPLEFT", window.content, "TOPLEFT", area.left - 3, -(area.top - 3))
+		dropBox:SetSize(area.width + 6, area.height + 6)
+		dropBox:Show()
+	else
+		dropBox:Hide()
+	end
+end
+
+local function CreateDragFrames()
+	dragFrame = CreateFrame("Frame", nil, UIParent)
+	dragFrame:SetFrameStrata("TOOLTIP")
+	dragFrame:SetHeight(TITLE_H + 4)
+	W.Background(dragFrame, W.COLORS.window)
+	dragFrame.edges = W.Border(dragFrame)
+	dragFrame.text = dragFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	dragFrame.text:SetPoint("LEFT", 6, 0)
+	Skin.Font(dragFrame.text)
+	dragFrame:SetScript("OnUpdate", Drag_OnUpdate)
+	dragFrame:Hide()
+
+	dropBox = CreateFrame("Frame", nil, UIParent)
+	dropBox.fill = W.Background(dropBox, W.COLORS.accent, "ARTWORK")
+	dropBox.edges = W.Border(dropBox)
+	dropBox:Hide()
+	Window.dragFrame, Window.dropBox = dragFrame, dropBox -- for the tests
+end
+
+-- A press on a title may be the start of a drag (see Drag_OnUpdate).
+local function Title_OnMouseDown(self, button)
+	local section, window = self.section, self.window
+	if button ~= "LeftButton" or not (section and section.category and window) or GetCursorInfo() then
+		return -- an item held goes into the category instead (Title_OnClick)
+	end
+	if not dragFrame then
+		CreateDragFrames()
+	end
+	local x, y = GetCursorPosition()
+	drag = { window = window, key = section.key, x = x, y = y }
+	local accent = W.COLORS.accent -- the skin's, which can change
+	for _, edge in ipairs(dragFrame.edges) do
+		W.Paint(edge, accent)
+	end
+	for _, edge in ipairs(dropBox.edges) do
+		W.Paint(edge, accent)
+	end
+	dropBox.fill:SetColorTexture(accent[1], accent[2], accent[3], 0.15)
+	dragFrame.text:SetText(section.title)
+	dragFrame:SetWidth(floor(dragFrame.text:GetStringWidth() + 12))
+	dragFrame:SetAlpha(0) -- until the mouse moves
+	dragFrame:Show()
+	dropBox:SetParent(window.content)
+	dropBox:SetFrameLevel(window.content:GetFrameLevel() + 10)
+	dropBox:Hide()
 end
 
 local function NewTitle()
@@ -849,6 +1127,7 @@ local function NewTitle()
 	title:SetScript("OnEnter", Title_OnEnter)
 	title:SetScript("OnLeave", Title_OnLeave)
 	title:SetScript("OnClick", Title_OnClick)
+	title:SetScript("OnMouseDown", Title_OnMouseDown)
 	title:SetScript("OnReceiveDrag", Title_TakeItem)
 	Skin.Font(title.text)
 	return title
@@ -868,7 +1147,7 @@ function prototype:AcquireTitle(section)
 	else
 		count = 0
 		for _, rec in ipairs(section.records) do
-			if not rec.gap then
+			if not (rec.gap or rec.placeholder) then
 				count = count + 1
 			end
 		end
@@ -944,6 +1223,8 @@ function prototype:Draw(model)
 		end
 		title:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
 		title:SetWidth(width)
+		-- Where it is drawn, for dropping a dragged title on it.
+		section.area = { left = x, top = y, width = width, height = height }
 		for i, item in ipairs(items) do
 			local n = #self.tiles + 1
 			local tile = old[n]

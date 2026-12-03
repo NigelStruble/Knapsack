@@ -2060,6 +2060,430 @@ test("reaching a recipe's reputation takes its red away", function()
 	NoErrors(client)
 end)
 
+--------------------------------------------------------------------------------
+-- Pinned items
+--------------------------------------------------------------------------------
+
+-- Alt+right-click on an item's own button, as the game sends it; keys adds
+-- shift or control.
+local function AltRightClick(client, window, itemID, keys)
+	local state = client.state
+	local button = client.ns.Tiles.Secure.Attached(TileFor(window, itemID))
+	state.alt, state.shift, state.control = true, keys and keys.shift, keys and keys.control
+	Mock.CallScript(button, "OnMouseUp", "RightButton")
+	state.alt, state.shift, state.control = nil, nil, nil
+	Mock.Advance(state, 0.2)
+end
+
+-- The names in Pinned, a placeholder's in brackets; nil without Pinned.
+local function Pinned(window)
+	local section = Section(window, "pinned")
+	if not section then
+		return nil
+	end
+	local names = {}
+	for i, rec in ipairs(section.records) do
+		names[i] = rec.gap and "-" or rec.placeholder and ("(" .. rec.info.name .. ")") or rec.info.name
+	end
+	return table.concat(names, ", ")
+end
+
+local function PinsOf(env, key)
+	return table.concat(env.KnapsackDB.characters[key].pins or {}, " ")
+end
+
+test("Alt+right-click pins an item: Pinned comes first, in the order pinned", function()
+	local client = Start()
+	local state, ns, env = client.state, client.ns, client.env
+	local bags = OpenBags(client)
+	AltRightClick(client, bags, 858) -- Lesser Healing Potion
+	AltRightClick(client, bags, 6948) -- Hearthstone
+	equal(Titles(bags), "Pinned, Equipment, Consumables, Trade Goods, Quest Items, Ammo, Junk, Free", "a section of its own, first")
+	equal(Pinned(bags), "Lesser Healing Potion, Hearthstone", "in the order pinned")
+	equal(PinsOf(env, "Vedek-Doomhowl"), "858 6948", "saved with the character")
+	Setting(client, "sortMode", "name")
+	equal(Pinned(bags), "Lesser Healing Potion, Hearthstone", "never sorted")
+	-- Only Alt: with shift or control it is the game's own click.
+	AltRightClick(client, bags, 2589, { shift = true })
+	equal(Pinned(bags), "Lesser Healing Potion, Hearthstone", "not with shift")
+	AltRightClick(client, bags, 2589, { control = true })
+	equal(Pinned(bags), "Lesser Healing Potion, Hearthstone", "not with control")
+	Mock.CallScript(ns.Tiles.Secure.Attached(TileFor(bags, 2589)), "OnMouseUp", "RightButton")
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), "Lesser Healing Potion, Hearthstone", "not without Alt")
+
+	AltRightClick(client, bags, 858)
+	equal(Pinned(bags), "Hearthstone", "Alt+right-click again unpins")
+	check(Names(Section(bags, "consumables").records):find("Lesser Healing Potion", 1, true), "back in Consumables")
+	Mock.CallScript(ns.Tiles.Secure.Attached(TileFor(bags, 6948)), "OnMouseUp", "MiddleButton")
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), nil, "middle-click unpins too, and no pins, no Pinned")
+	check(Names(Section(bags, "misc").records):find("Hearthstone", 1, true), "back in Miscellaneous")
+	NoErrors(client)
+end)
+
+test("a pinned item not in the bags keeps its place, faded", function()
+	local client = Start(function(_, state)
+		-- Major Healing Potions: none in the bags.
+		state.saved = { characters = { ["Vedek-Doomhowl"] = { pins = { 6948, 13446, 858 } } } }
+	end)
+	local state, ns, env = client.state, client.ns, client.env
+	local bags = OpenBags(client)
+	equal(Pinned(bags), "Hearthstone, (Major Healing Potion), Lesser Healing Potion", "its place held")
+	local tile = TileFor(bags, 13446)
+	check(tile.icon:IsDesaturated(), "colorless")
+	check(tile.icon:GetAlpha() < 0.5, "faded")
+	equal(tile.count:GetText(), "0", "none there")
+	check(not ns.Tiles.Secure.Attached(tile), "no game button over it: nothing to use")
+	equal(TileFor(bags, 6948).icon:GetAlpha(), 1, "the items there are not faded")
+	local _, title = Section(bags, "pinned")
+	check(Plain(title.text:GetText()):find("Pinned  2", 1, true), "the title counts what is there")
+	Mock.Enter(state, tile)
+	check(Plain(env.GameTooltip:Text()):find("Pinned. None in the bags.", 1, true), "its tooltip says so")
+	Mock.Leave(state, tile)
+
+	-- Used up with the bags open: nothing moves.
+	local before = TilePlaces(bags)
+	state.containers[0].items[3] = nil -- the Lesser Healing Potions
+	Mock.Fire(state, "BAG_UPDATE", 0)
+	Mock.Fire(state, "BAG_UPDATE_DELAYED")
+	Mock.Advance(state, 0.5)
+	equal(Pinned(bags), "Hearthstone, (Major Healing Potion), (Lesser Healing Potion)", "its place held")
+	Unmoved(bags, before, "every item where it was")
+	-- Bought again: back in its place.
+	state.containers[1].items[5] = { id = 858, count = 5 }
+	Mock.Fire(state, "BAG_UPDATE", 1)
+	Mock.Fire(state, "BAG_UPDATE_DELAYED")
+	Mock.Advance(state, 0.5)
+	equal(Pinned(bags), "Hearthstone, (Major Healing Potion), Lesser Healing Potion", "back in its place")
+	Unmoved(bags, before, "still")
+	equal(TileFor(bags, 858).icon:GetAlpha(), 1, "no longer faded")
+	equal(tostring(TileFor(bags, 858).count:GetText()), "5", "its count")
+	-- Closed and opened again: the same.
+	client.env.ToggleAllBags()
+	Mock.Advance(state, 0.2)
+	bags = OpenBags(client)
+	equal(Pinned(bags), "Hearthstone, (Major Healing Potion), Lesser Healing Potion", "laid out afresh")
+
+	Mock.Click(TileFor(bags, 13446), "MiddleButton")
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), "Hearthstone, Lesser Healing Potion", "middle-click unpins a placeholder")
+	ns.Categories.Pin(13446)
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), "Hearthstone, Lesser Healing Potion, (Major Healing Potion)", "pinned again, last")
+	Mock.Click(TileFor(bags, 13446), "RightButton")
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), "Hearthstone, Lesser Healing Potion, (Major Healing Potion)", "a right-click alone does nothing")
+	state.alt = true
+	Mock.Click(TileFor(bags, 13446), "RightButton")
+	state.alt = nil
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), "Hearthstone, Lesser Healing Potion", "Alt+right-click unpins it too")
+	NoErrors(client)
+end)
+
+test("dropping an item on Pinned's title, or in its box in the options, pins it", function()
+	local client = Start(function(_, state)
+		state.saved = { characters = { ["Vedek-Doomhowl"] = { pins = { 858 } } } }
+	end)
+	local state, ns, env = client.state, client.ns, client.env
+	local bags = OpenBags(client)
+	local _, title = Section(bags, "pinned")
+	state.cursor = 6948
+	Mock.CallScript(title, "OnReceiveDrag")
+	equal(state.cursor, nil, "cursor cleared")
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), "Lesser Healing Potion, Hearthstone", "pinned last")
+	equal(ns.Categories.Assigned(6948), nil, "not put in a category")
+
+	-- Its settings show the pins in order, in the box.
+	_, title = Section(bags, "pinned")
+	Mock.Click(title, "RightButton")
+	state.menus[#state.menus]:Find("Category settings..."):callback()
+	local page = env.KnapsackOptionsFrame.pages[2]
+	local items = page.items
+	equal(items.buttons[1].itemID, 858, "the potions first, as pinned")
+	equal(items.buttons[2].itemID, 6948, "then the Hearthstone")
+	state.cursor = 2589
+	Mock.Click(items.add)
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), "Lesser Healing Potion, Hearthstone, Linen Cloth", "pinned from the options")
+	Mock.Click(items.buttons[1], "RightButton")
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), "Hearthstone, Linen Cloth", "right-click in the box unpins")
+	equal(PinsOf(env, "Vedek-Doomhowl"), "6948 2589", "saved")
+	equal(page.forget.text:GetText(), "Unpin all", "and a button to unpin them all")
+	Mock.Click(page.forget)
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), nil, "all unpinned")
+	equal(PinsOf(env, "Vedek-Doomhowl"), "", "saved")
+	NoErrors(client)
+end)
+
+test("Pinned moves and hides like any category; each character pins its own", function()
+	local client = Start(function(_, state)
+		-- Sacred Candles: pinned by both, and neither has any.
+		state.saved = Other({ characters = { ["Vedek-Doomhowl"] = { pins = { 6948, 17029 } } } })
+		state.saved.characters["Aria-Doomhowl"].pins = { 5635, 17029 }
+	end)
+	local state, ns, env = client.state, client.ns, client.env
+	local bags = OpenBags(client)
+	equal(Pinned(bags), "Hearthstone, (Sacred Candle)", "Vedek's own")
+	bags:SetOwner("Aria-Doomhowl")
+	equal(Pinned(bags), "Sharp Claw, (Sacred Candle)", "Aria's own, in her bags")
+	Mock.Click(TileFor(bags, 17029), "MiddleButton")
+	state.alt = true
+	Mock.Click(TileFor(bags, 17029), "RightButton")
+	state.alt = nil
+	Mock.Advance(state, 0.2)
+	equal(PinsOf(env, "Aria-Doomhowl"), "5635 17029", "her pins are hers to change")
+	equal(PinsOf(env, "Vedek-Doomhowl"), "6948 17029", "and clicking hers does not change Vedek's")
+	bags:SetOwner(ns.DB.PlayerKey())
+
+	local _, title = Section(bags, "pinned")
+	Mock.Click(title, "RightButton")
+	state.menus[#state.menus]:Find("Move down"):callback()
+	Mock.Advance(state, 0.2)
+	equal(Titles(bags), "Equipment, Pinned, Consumables, Trade Goods, Quest Items, Ammo, Junk, Free", "one click: below Equipment")
+	ns.Categories.SetHidden("pinned", true)
+	Mock.Advance(state, 0.2)
+	equal(Pinned(bags), nil, "hidden")
+	check(Names(Section(bags, "misc").records):find("Hearthstone", 1, true), "its items go where they would go")
+	equal(PinsOf(env, "Vedek-Doomhowl"), "6948 17029", "still pinned")
+	NoErrors(client)
+end)
+
+test("pinned items are only pinned in the bags; Pinned's menu at the bank moves what is there", function()
+	local client = Start(function(_, state)
+		Bank(state)
+		state.containers[0].items[1].new = true -- the Hearthstone, just looted
+		state.saved = { characters = { ["Vedek-Doomhowl"] = { pins = { 4306, 6948 } } } } -- Silk Cloth is in the bank
+	end)
+	local state, ns = client.state, client.ns
+	VisitBank(client)
+	local bags = ns.bags
+	equal(Pinned(bags), "(Silk Cloth), Hearthstone", "the Silk Cloth's place in the bags")
+	equal(Section(bags, "new"), nil, "a new item that is pinned stays pinned")
+	equal(Titles(ns.bank), "Trade Goods, Junk, Free", "the bank by category, as ever")
+	local _, title = Section(bags, "pinned")
+	Mock.Click(title, "RightButton")
+	state.menus[#state.menus]:Find("Put all in the bank"):callback()
+	Settle(client)
+	equal(Pinned(bags), "(Silk Cloth), (Hearthstone)", "the Hearthstone went in; the place held")
+	check(TileFor(ns.bank, 6948), "in the bank")
+	NoErrors(client)
+end)
+
+--------------------------------------------------------------------------------
+-- Moving categories
+--------------------------------------------------------------------------------
+
+-- Clicks "Move up" or "Move down" in a title's menu; false when it has none.
+local function MenuMove(client, window, key, label)
+	local state = client.state
+	local _, title = Section(window, key)
+	Mock.Click(title, "RightButton")
+	local entry = state.menus[#state.menus]:Find(label)
+	if not entry then
+		return false
+	end
+	entry:callback()
+	Mock.Advance(state, 0.2)
+	return true
+end
+
+local function OrderKeys(ns)
+	local keys = {}
+	for i, entry in ipairs(ns.Categories.List()) do
+		keys[i] = entry.key
+	end
+	return table.concat(keys, " ")
+end
+
+test("Move up and Move down pass the categories the window does not show", function()
+	local client = Start(function(_, state)
+		state.saved = { characters = { ["Vedek-Doomhowl"] = { pins = { 6948 } } } }
+	end)
+	local ns = client.ns
+	local bags = OpenBags(client)
+	equal(Titles(bags), "Pinned, Equipment, Consumables, Trade Goods, Quest Items, Ammo, Junk, Free", "as it starts")
+	equal(MenuMove(client, bags, "pinned", "Move up"), false, "the first has no Move up")
+	MenuMove(client, bags, "pinned", "Move down")
+	equal(Titles(bags), "Equipment, Pinned, Consumables, Trade Goods, Quest Items, Ammo, Junk, Free",
+		"past Equipment, not only past Equipment Sets, which has nothing in it")
+	MenuMove(client, bags, "ammo", "Move down")
+	equal(Titles(bags), "Equipment, Pinned, Consumables, Trade Goods, Quest Items, Junk, Ammo, Free",
+		"past Junk, over the empty Bags, Keys and Miscellaneous")
+	equal(MenuMove(client, bags, "ammo", "Move down"), false, "the last has no Move down")
+	MenuMove(client, bags, "junk", "Move up")
+	equal(Titles(bags), "Equipment, Pinned, Consumables, Trade Goods, Junk, Quest Items, Ammo, Free", "up past Quest Items")
+	equal(OrderKeys(ns), "sets equipment pinned consumables reagents tradegoods recipes junk quest containers keys misc ammo",
+		"the categories not shown keep their places")
+	NoErrors(client)
+end)
+
+-- The mouse over a point of a window's items: x across and y down from the
+-- top-left corner of its content.
+local function MouseAt(client, window, x, y)
+	local state, content = client.state, window.content
+	state.mouseX, state.mouseY = content:GetLeft() + x, content:GetTop() - y
+	state.mouseOver = window.scroll
+end
+
+-- The mouse just inside a section's top-left corner.
+local function MouseOn(client, window, key)
+	local area = Section(window, key).area
+	MouseAt(client, window, area.left + 4, area.top + 4)
+end
+
+-- The game draws a frame: a drag under way follows the mouse.
+local function NextFrame(client)
+	local frame = client.ns.Window.dragFrame
+	if frame and frame:IsShown() then
+		Mock.CallScript(frame, "OnUpdate", 0.02)
+	end
+end
+
+-- A mouse button goes down on a section's title.
+local function PressTitle(client, window, key, button)
+	local _, title = Section(window, key)
+	MouseOn(client, window, key)
+	client.state.mouseDown = button or "LeftButton"
+	Mock.CallScript(title, "OnMouseDown", button or "LeftButton")
+	NextFrame(client)
+end
+
+-- The mouse button comes up, wherever the mouse is.
+local function LetGo(client)
+	client.state.mouseDown = nil
+	NextFrame(client)
+	Mock.Advance(client.state, 0.2)
+end
+
+local function DragTitle(client, window, key, onto)
+	PressTitle(client, window, key)
+	MouseOn(client, window, onto)
+	NextFrame(client)
+	LetGo(client)
+end
+
+test("dragging a category's title onto another puts it in that one's place", function()
+	local client = Start(function(_, state)
+		state.saved = { characters = { ["Vedek-Doomhowl"] = { pins = { 6948 } } } }
+		state.containers[1].items[1].new = true -- the bread, in New
+	end)
+	local state, ns, env = client.state, client.ns, client.env
+	local bags = OpenBags(client)
+	equal(Titles(bags), "New, Pinned, Equipment, Consumables, Trade Goods, Quest Items, Ammo, Junk, Free", "as it starts")
+
+	local _, title = Section(bags, "pinned")
+	Mock.Enter(state, title)
+	check(env.GameTooltip:IsShown(), "pointing at the title shows its tooltip")
+	check(env.GameTooltip:Text():find("Drag this title", 1, true), "which says it can be dragged")
+	PressTitle(client, bags, "pinned")
+	local ghost, box = ns.Window.dragFrame, ns.Window.dropBox
+	equal(ghost:GetAlpha(), 0, "a press alone shows nothing")
+	check(env.GameTooltip:IsShown(), "nor hides the tooltip")
+	MouseOn(client, bags, "consumables")
+	NextFrame(client)
+	equal(ghost:GetAlpha(), 1, "once the mouse moves, the category's name follows it")
+	equal(ghost.text:GetText(), "Pinned", "its name")
+	check(not env.GameTooltip:IsShown(), "tooltips are out of the way")
+	local function Outlines(key)
+		local area = Section(bags, key).area
+		local _, anchor, _, x, y = box:GetPoint(1)
+		return box:IsShown() and anchor == bags.content and x == area.left - 3 and y == -(area.top - 3)
+	end
+	check(Outlines("consumables"), "the category whose place it would take is outlined")
+	MouseOn(client, bags, "tradegoods")
+	NextFrame(client)
+	check(Outlines("tradegoods"), "the outline follows the mouse")
+	equal(Titles(bags), "New, Pinned, Equipment, Consumables, Trade Goods, Quest Items, Ammo, Junk, Free", "nothing moves yet")
+	LetGo(client)
+	equal(Titles(bags), "New, Equipment, Consumables, Trade Goods, Pinned, Quest Items, Ammo, Junk, Free",
+		"let go: down the bags, it goes after the one it is dropped on")
+	check(not ghost:IsShown() and not box:IsShown(), "and the drag is over")
+
+	DragTitle(client, bags, "junk", "consumables")
+	equal(Titles(bags), "New, Equipment, Junk, Consumables, Trade Goods, Pinned, Quest Items, Ammo, Free", "up the bags, before it")
+	DragTitle(client, bags, "pinned", "new")
+	equal(Titles(bags), "New, Pinned, Equipment, Junk, Consumables, Trade Goods, Quest Items, Ammo, Free", "over New: first")
+	DragTitle(client, bags, "equipment", "free")
+	equal(Titles(bags), "New, Pinned, Junk, Consumables, Trade Goods, Quest Items, Ammo, Equipment, Free",
+		"over the free space: last")
+	equal(OrderKeys(ns), "sets pinned junk consumables reagents tradegoods recipes quest ammo equipment containers keys misc",
+		"saved")
+
+	-- The space after a section in its row, and below it, is the section's.
+	PressTitle(client, bags, "pinned")
+	local area = Section(bags, "junk").area
+	MouseAt(client, bags, area.left + area.width + 6, area.top + area.height + 3)
+	NextFrame(client)
+	check(Outlines("junk"), "beside and below Junk")
+	LetGo(client)
+	equal(Titles(bags), "New, Junk, Pinned, Consumables, Trade Goods, Quest Items, Ammo, Equipment, Free", "Junk's place")
+	NoErrors(client)
+end)
+
+test("a category's title dragged nowhere, or held with an item, moves nothing", function()
+	local client = Start(function(_, state)
+		state.saved = { characters = { ["Vedek-Doomhowl"] = { pins = { 6948 } } } }
+	end)
+	local state, ns, env = client.state, client.ns, client.env
+	local bags = OpenBags(client)
+	local start = "Pinned, Equipment, Consumables, Trade Goods, Quest Items, Ammo, Junk, Free"
+	equal(Titles(bags), start, "as it starts")
+
+	PressTitle(client, bags, "junk")
+	MouseOn(client, bags, "ammo")
+	NextFrame(client)
+	state.mouseOver = nil -- off the items: over the header, or out of the window
+	NextFrame(client)
+	check(not ns.Window.dropBox:IsShown(), "away from the items nothing is outlined")
+	LetGo(client)
+	equal(Titles(bags), start, "let go away from the items")
+
+	PressTitle(client, bags, "junk")
+	local area = Section(bags, "junk").area
+	MouseAt(client, bags, area.left + 4, area.top + 30)
+	NextFrame(client)
+	check(ns.Window.dragFrame:GetAlpha() == 1 and not ns.Window.dropBox:IsShown(), "over itself nothing is outlined")
+	LetGo(client)
+	equal(Titles(bags), start, "let go over itself")
+
+	PressTitle(client, bags, "junk", "RightButton")
+	MouseOn(client, bags, "ammo")
+	NextFrame(client)
+	LetGo(client)
+	equal(Titles(bags), start, "the right button does not drag")
+
+	state.cursor = 2589 -- Linen Cloth, picked up
+	PressTitle(client, bags, "junk")
+	MouseOn(client, bags, "ammo")
+	NextFrame(client)
+	LetGo(client)
+	equal(Titles(bags), start, "holding an item, a press is no drag")
+	local _, ammo = Section(bags, "ammo")
+	Mock.Click(ammo)
+	Mock.Advance(state, 0.2)
+	equal(state.cursor, nil, "the item goes where it is dropped")
+	equal(ns.Categories.Assigned(2589), "ammo", "into that category")
+	ns.Categories.Unassign(2589)
+	Mock.Advance(state, 0.2)
+
+	PressTitle(client, bags, "junk")
+	MouseOn(client, bags, "ammo")
+	NextFrame(client)
+	env.ToggleAllBags() -- closed while dragging
+	Mock.Advance(state, 0.2)
+	NextFrame(client)
+	check(not ns.Window.dragFrame:IsShown() and not ns.Window.dropBox:IsShown(), "closing the bags ends the drag")
+	LetGo(client)
+	bags = OpenBags(client)
+	equal(Titles(bags), start, "and moves nothing")
+	NoErrors(client)
+end)
+
 test("stacks of the same item show as one", function()
 	local client = Start(function(_, state)
 		state.containers[1].items[2] = { id = 2589, count = 5 }
@@ -3144,7 +3568,8 @@ test("a new built-in category goes before the one it comes before by default", f
 	for _, entry in ipairs(client.ns.Categories.List()) do
 		keys[#keys + 1] = entry.key
 	end
-	equal(table.concat(keys, " "), "consumables sets equipment reagents tradegoods recipes quest ammo containers keys misc junk", "next to Equipment")
+	equal(table.concat(keys, " "), "pinned consumables sets equipment reagents tradegoods recipes quest ammo containers keys misc junk",
+		"Equipment Sets next to Equipment, and Pinned first")
 	NoErrors(client)
 end)
 
@@ -3901,6 +4326,17 @@ test("Classic: recipes are red only for what stops the character learning them",
 	check(Red(9298), "a recipe above its level")
 	check(Red(18600), "another class's book")
 	check(Red(17414), "its own class's book above its level")
+	NoErrors(client)
+end)
+
+test("Classic: pinned items too", function()
+	local client = StartClassic(function(_, state)
+		state.saved = { characters = { ["Vedek-Doomhowl"] = { pins = { 6948, 13446 } } } }
+	end)
+	local bags = OpenBags(client)
+	equal(Pinned(bags), "Hearthstone, (Major Healing Potion)", "pinned, with the potions' place held")
+	AltRightClick(client, bags, 858)
+	equal(Pinned(bags), "Hearthstone, (Major Healing Potion), Lesser Healing Potion", "Alt+right-click pins")
 	NoErrors(client)
 end)
 

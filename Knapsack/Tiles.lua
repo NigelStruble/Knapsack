@@ -19,7 +19,8 @@ local L, C, W, DB = ns.L, ns.C, ns.W, ns.DB
 --   * are never written into: everything Knapsack tracks about them lives in
 --     the tables in this file.
 -- Tiles for other characters, snapshots and the guild vault show the item's
--- tooltip themselves and handle shift-click (link) and control-click (try on).
+-- tooltip themselves and handle shift-click (link) and control-click (try on),
+-- as do the faded places of pinned items that are not there.
 
 local Tiles = {}
 ns.Tiles = Tiles
@@ -39,6 +40,13 @@ local FREE_BG = { 0.12, 0.12, 0.14, 0.9 }
 local UNUSABLE = { 1, 0.3, 0.3 }
 local TRADABLE = { 0.45, 1, 0.45 } -- the BoE / BoU mark
 local DIMMED = 0.25
+local FADED = 0.35 -- the icon of a pinned item that is not there
+
+-- Alt+right-click pins and unpins: Alt alone, so a shift- or control-click
+-- stays the game's own.
+local function AltOnly()
+	return IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown()
+end
 
 --------------------------------------------------------------------------------
 -- Tooltips for tiles that handle the mouse themselves
@@ -62,6 +70,12 @@ local function ShowTooltip(tile)
 			C.SetTooltipBagItem(GameTooltip, rec.bag, rec.slot)
 		else
 			GameTooltip:SetHyperlink(rec.link)
+		end
+		if rec.placeholder then
+			GameTooltip:AddLine(L["Pinned. None in the bags."], 1, 0.82, 0, true)
+			if rec.live then
+				GameTooltip:AddLine(L["Middle-click or Alt+right-click to unpin it."], 0.6, 0.6, 0.6, true)
+			end
 		end
 		GameTooltip:Show()
 	elseif free then
@@ -101,7 +115,15 @@ local function Tile_OnClick(self, button)
 	if not rec then
 		return
 	end
-	if button == "MiddleButton" then
+	if rec.placeholder then
+		-- Only the character playing changes its own pins.
+		if rec.live and (button == "MiddleButton" or (button == "RightButton" and AltOnly())) then
+			ns.Categories.Unpin(rec.itemID)
+		elseif IsModifiedClick() then
+			local _, link = C.ItemInfo(rec.itemID)
+			HandleModifiedItemClick(link or rec.link)
+		end
+	elseif button == "MiddleButton" then
 		ns.Categories.Unassign(rec.itemID)
 	elseif IsModifiedClick() then
 		HandleModifiedItemClick(rec.link)
@@ -299,6 +321,27 @@ local function PlaceBind(tile, quest)
 	end
 end
 
+-- A pinned item that is not there (see Window.lua: Placeholder) holds its
+-- place: its icon, faded and colorless, with 0 for its count.
+local function SetPlaceholder(tile)
+	tile.icon:SetDesaturated(true)
+	tile.icon:SetVertexColor(1, 1, 1)
+	tile.icon:SetAlpha(FADED)
+	tile.icon:Show()
+	SetBorder(tile, BORDER_PLAIN[1], BORDER_PLAIN[2], BORDER_PLAIN[3])
+	tile.count:SetText("0")
+	tile.count:SetTextColor(0.6, 0.6, 0.6)
+	tile.value:SetText("")
+	tile.bind:SetText("")
+	tile.level:SetText("")
+	tile.quest:Hide()
+	tile.worn:Hide()
+	tile.glow:Hide()
+	tile.cooldown:Hide()
+	tile.hover:Hide()
+	RefreshTooltip(tile)
+end
+
 -- Draws an item. rec comes from a window (see Window.lua: Prepare).
 function Tiles.Set(tile, rec, size)
 	tile.record, tile.free, tile.gap = rec, nil, nil
@@ -308,6 +351,12 @@ function Tiles.Set(tile, rec, size)
 
 	local info = rec.info
 	tile.icon:SetTexture(rec.icon or (info and info.icon) or QUESTION_MARK)
+	if rec.placeholder then
+		SetPlaceholder(tile)
+		return
+	end
+	tile.icon:SetAlpha(1)
+	tile.count:SetTextColor(1, 1, 1)
 	-- Locked items (being moved) are colorless; items the character cannot
 	-- use are colorless and red.
 	tile.icon:SetDesaturated((rec.locked or rec.unusable) and true or false)
@@ -470,14 +519,20 @@ local function Secure_OnLeave(button)
 	end
 end
 
+-- Middle-click puts an item back where it belongs: unpinned, or out of the
+-- category it was dragged into. Alt+right-click pins it or unpins it; the
+-- game's own code does nothing on a modified right-click, so the item is not
+-- used, sold or put in the bank.
 local function Secure_OnMouseUp(button, mouseButton)
-	if mouseButton ~= "MiddleButton" then
-		return
-	end
 	local tile = tileOf[button]
 	local rec = tile and tile.record
-	if rec then
-		ns.Categories.Unassign(rec.itemID)
+	if not rec then
+		return
+	end
+	if mouseButton == "MiddleButton" then
+		ns.Categories.PutBack(rec.itemID)
+	elseif mouseButton == "RightButton" and AltOnly() then
+		ns.Categories.TogglePin(rec.itemID)
 	end
 end
 

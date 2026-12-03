@@ -72,6 +72,7 @@ local PRICE_SOURCES = {
 
 -- What each built-in category holds, for the Categories page.
 local DESCRIPTIONS = {
+	pinned = L["Items you pin, always in the same places in your bags, in the order you pinned them. Each character pins its own. Alt+right-click an item in your bags to pin it or unpin it, or drop it on this category's title or in the box below. A pinned item not in your bags keeps its place, faded."],
 	sets = L["Gear in one of your equipment sets: the game's own, where ItemRack Forever keeps its sets, or ItemRack's."],
 	equipment = L["Weapons and armor, including rings, necklaces, trinkets and off-hands."],
 	consumables = L["Food, drink, potions, elixirs, flasks, scrolls and bandages."],
@@ -266,9 +267,15 @@ local QUESTION_MARK = "Interface\\Icons\\INV_Misc_QuestionMark"
 local itemsScroll, itemsContent
 local itemButtons = {}
 
--- The items put in a category, by name.
+-- The items put in a category, by name; the pins in the order pinned.
 local function AssignedItems(key)
 	local list = {}
+	if key == Categories.PINNED then
+		for _, itemID in ipairs(Categories.Pins()) do
+			list[#list + 1] = { itemID = itemID, info = Items.Get("item:" .. itemID, itemID) }
+		end
+		return list
+	end
 	for itemID, assigned in pairs(DB.categories.items or {}) do
 		itemID = tonumber(itemID)
 		if assigned == key and itemID then
@@ -297,7 +304,8 @@ end
 local function ItemButton_OnEnter(self)
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 	GameTooltip:SetHyperlink("item:" .. self.itemID)
-	GameTooltip:AddLine(L["Right-click to take it out of this category."], 0.6, 0.6, 0.6, true)
+	local pinned = selectedKey == Categories.PINNED
+	GameTooltip:AddLine(pinned and L["Right-click to unpin it."] or L["Right-click to take it out of this category."], 0.6, 0.6, 0.6, true)
 	GameTooltip:Show()
 end
 
@@ -312,7 +320,11 @@ local function ItemButton_OnClick(self, button)
 		return
 	end
 	if button == "RightButton" or button == "MiddleButton" then
-		Categories.Unassign(self.itemID)
+		if selectedKey == Categories.PINNED then
+			Categories.Unpin(self.itemID)
+		else
+			Categories.Unassign(self.itemID)
+		end
 	end
 end
 
@@ -430,7 +442,17 @@ function Options:RefreshDetail()
 		widget:SetShown(custom ~= nil)
 	end
 	local assigned = RefreshItems(key)
-	detail.assigned:SetText(format(L["Items dropped into this category: %d"], assigned))
+	if key == Categories.PINNED then
+		detail.assigned:SetText(format(L["Items this character has pinned: %d"], assigned))
+		detail.forget.text:SetText(L["Unpin all"])
+		W.SetTooltip(detail.forget, L["Unpin all"], L["This character's pinned items go back to where they would go on their own."])
+		W.SetTooltip(itemsScroll.add, L["Pin an item"], L["Drag an item from your bags onto this, or pick one up and click here, to pin it."])
+	else
+		detail.assigned:SetText(format(L["Items dropped into this category: %d"], assigned))
+		detail.forget.text:SetText(L["Forget dropped items"])
+		W.SetTooltip(detail.forget, L["Forget dropped items"], L["Items dropped into this category go back to where they would go on their own."])
+		W.SetTooltip(itemsScroll.add, L["Add an item"], L["Drag an item from your bags onto this, or pick one up and click here, to keep it in this category."])
+	end
 	detail.forget:SetActive(assigned > 0)
 	W.RefreshAll()
 end
@@ -531,9 +553,13 @@ local function BuildCategories(page)
 	column:Add(itemsScroll, ITEMS_HEIGHT)
 	detail.forget = column:Add(W.Button(page, L["Forget dropped items"], 160, 22, function()
 		local key = selectedKey
-		for itemID, assigned in pairs(DB.categories.items or {}) do
-			if assigned == key then
-				Categories.Unassign(itemID)
+		if key == Categories.PINNED then
+			Categories.ClearPins()
+		else
+			for itemID, assigned in pairs(DB.categories.items or {}) do
+				if assigned == key then
+					Categories.Unassign(itemID)
+				end
 			end
 		end
 		Options:RefreshCategories()
@@ -547,6 +573,7 @@ local function BuildCategories(page)
 		end)
 	end))
 	delete:SetPoint("LEFT", detail.forget, "RIGHT", 8, 0)
+	page.forget = detail.forget
 end
 
 --------------------------------------------------------------------------------

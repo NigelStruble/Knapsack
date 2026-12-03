@@ -5,8 +5,9 @@ local C = ns.C
 --   settings    options; only changed values are saved (see DEFAULTS)
 --   categories  order, hidden and renamed categories, custom categories and
 --               items dragged into a category (see Categories.lua)
---   characters  each character's bags, bank and mail, by "Name-Realm"
---               ("First Last-Realm" on Forever, see DB.Player)
+--   characters  each character's bags, bank and mail, and the items it has
+--               pinned (see Categories.lua), by "Name-Realm" ("First
+--               Last-Realm" on Forever, see DB.Player)
 --   guilds      guild vault snapshots, by "Guild-Realm"
 --   positions   where each window was left
 
